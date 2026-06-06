@@ -20,7 +20,7 @@ coverage/
 # Logs and runtime files
 *.log
 *.pid
+.playwright-mcp/
 tmp/
 storage/cache/
 storage/logs/
-
