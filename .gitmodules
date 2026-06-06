@@ -1,0 +1,10 @@
+[submodule "frontend"]
+	path = frontend
+	url = ../vertoad-frontend.git
+	branch = dev
+
+[submodule "backend"]
+	path = backend
+	url = ../vertoad-backend.git
+	branch = dev
+
