@@ -40,9 +40,13 @@ actionable for subagents implementing Phase 1-3 work.
 Use stable, explicit permission codes in the shape
 `domain.resource.action.scope`.
 
+The current organization-member API uses the established
+`organizations.members.read` and `organizations.members.manage` codes; tenant
+or platform boundaries are enforced by the endpoint and middleware context.
+
 Examples:
 
-- `org.member.invite.own`
+- `organizations.members.manage`
 - `billing.recharge_key.view_plaintext.platform`
 - `review.creative.decide.platform`
 - `ops.error_log.view_raw.platform`
@@ -294,7 +298,7 @@ when implementing endpoints, but must keep code names stable once exposed.
 
 | Domain | Seed permission codes |
 | --- | --- |
-| Organizations | `org.read.own`, `org.read.platform`, `org.write.own`, `org.write.platform`, `org.status.update.platform`, `org.member.invite.own`, `org.member.remove.own`, `org.member.manage.platform` |
+| Organizations | `org.read.own`, `org.read.platform`, `org.write.own`, `org.write.platform`, `org.status.update.platform`, `organizations.members.read`, `organizations.members.manage` |
 | RBAC | `rbac.permission.read.platform`, `rbac.role.manage.platform`, `rbac.role.assign.platform`, `rbac.role.assign.own`, `rbac.super_admin.manage.platform` |
 | Billing | `billing.ledger.read.own`, `billing.ledger.read.platform`, `billing.ledger.adjust.platform`, `billing.recharge_key.generate.platform`, `billing.recharge_key.view_plaintext.platform`, `billing.recharge_key.redeem.own`, `billing.withdrawal.request.own`, `billing.withdrawal.review.platform`, `billing.withdrawal.mark_paid.platform` |
 | Campaign/review | `campaign.read.own`, `campaign.write.own`, `campaign.status.update.own`, `creative.read.own`, `creative.write.own`, `review.queue.read.platform`, `review.creative.decide.platform`, `review.site.decide.platform`, `review.override.platform` |
