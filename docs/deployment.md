@@ -39,3 +39,33 @@ The backend must not rely on system cron, Windows Task Scheduler, systemd, or an
 always-on worker. External schedulers call protected GET Cron API endpoints with
 a fixed key and IP allowlist.
 
+### Redis
+
+Redis is required outside `local`/`testing` for serving event buffering, app
+rate limits, and Cron locks. `prod`/`staging` must fail fast when
+`REDIS_PASSWORD` is missing instead of falling back to in-memory stores.
+
+Required runtime variables:
+
+```text
+REDIS_HOST
+REDIS_PORT
+REDIS_DRIVER=auto
+REDIS_PASSWORD
+REDIS_PREFIX
+REDIS_DATABASE
+REDIS_TIMEOUT_SECONDS
+REDIS_READ_TIMEOUT_SECONDS
+REDIS_SERVING_EVENT_VISIBILITY_TIMEOUT_SECONDS
+REDIS_SERVING_EVENT_RETENTION_SECONDS
+```
+
+`REDIS_DRIVER=auto` uses `phpredis` when the PHP extension exists and otherwise
+uses the project-level `predis/predis` client, which keeps Windows deployments
+working without host-level PHP extension changes. Use environment-specific
+prefixes such as `vertoad:staging:` and `vertoad:prod:`.
+
+Security note: the current architecture allows public Redis with password-only
+protection, which is high risk. Use a 32+ character random password, disable
+dangerous commands where the provider allows it, monitor failed auth/connect
+attempts, and prefer IP allowlisting or TLS when available.

@@ -8,6 +8,9 @@ Global rules for all workers:
 
 - Read `goal.md`, `AGENT.md`, and `docs/implementation-roadmap.md` before
   editing.
+- Phase 2 auth/RBAC/OAuth implementation has a dedicated plan at
+  `docs/superpowers/plans/2026-06-07-phase-2-auth-rbac-oauth.md`; use it before
+  starting Tasks 04, 06, 07, 08, 09, or 10.
 - Parent repo changes are docs/deploy orchestration only.
 - Frontend and backend changes happen only inside their own submodules.
 - Public API behavior changes must include OpenAPI updates and contract tests.
@@ -296,6 +299,35 @@ Global rules for all workers:
 
 ## Task 19: Publisher Site Verification Backend
 
+- Status: API contract slice completed in current implementation pass; remaining
+  work exists for production verification probes, verification history, and
+  fine-grained permission middleware.
+- Coordination notes:
+  - Backend/PHP implementation stayed in the PM thread to avoid conflicting
+    writes across the Publisher domain, repositories, route actions, and tests.
+  - OpenAPI-only work was delegated to Erdos (`gpt-5.5`, `xhigh`) with an
+    exclusive write scope of `backend/docs/openapi.yaml`; it completed and was
+    closed after PM verification.
+- Implemented:
+  - Persistent publisher site creation/listing support in the existing
+    `sites` table, including `PublisherSite::name` hydration.
+  - Authenticated `/api/v1/publisher/sites` create/list routes scoped by
+    `organization_id`.
+  - Authenticated verification challenge and verify routes for HTML meta, DNS
+    TXT, and verification-file methods:
+    `/api/v1/publisher/sites/{site_id}/verification-challenge` and
+    `/api/v1/publisher/sites/{site_id}/verify`.
+  - Cross-organization site access returns `publisher_site_not_found` rather
+    than leaking site metadata.
+  - OpenAPI Publisher paths and schemas for `PublisherSite`,
+    `PublisherSiteVerificationChallenge`, create, verify, and error contracts.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\PublisherRepositoryTest.php tests\Publisher\PublisherRouteIntegrationTest.php tests\PublisherRouteContractTest.php tests\Contract\PublisherOpenApiContractTest.php`
+    -> 12 tests, 141 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+  - `cd backend && composer test:coverage` -> 412 tests, 2950 assertions,
+    Classes/Methods/Lines all 100%.
 - Repo/scope: backend
 - Module/files area: site model, verification token service, HTML meta/DNS
   TXT/file verification checks, verification history, audit logs, OpenAPI site
@@ -311,6 +343,33 @@ Global rules for all workers:
 
 ## Task 20: Publisher Slot Backend And API Contract
 
+- Status: API contract slice completed in current implementation pass; remaining
+  work exists for slot health metadata, permission middleware, frontend wiring,
+  and serve/SDK integration.
+- Coordination notes:
+  - Backend/PHP implementation stayed in the PM thread because it shared
+    repository interfaces and route app wiring with Task 19.
+  - OpenAPI-only contract coverage was delegated to Erdos (`gpt-5.5`, `xhigh`)
+    and reconciled by PM verification.
+- Implemented:
+  - `AdSlotRepository::listForSite()` and hydration for preset/custom,
+    responsive, status, and responsive-rules metadata.
+  - Authenticated `/api/v1/publisher/ad-slot-presets` route.
+  - Authenticated `/api/v1/publisher/sites/{site_id}/slots` list/create routes,
+    with unverified sites rejected before active slot creation.
+  - Preset and custom slot creation through existing `AdSlotSetupService`
+    validation, including responsive rule checks.
+  - OpenAPI schemas for `PublisherAdSlot`, `PublisherAdSlotPresetMap`,
+    responsive rules, and slot create requests.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\AdSlotSetupServiceTest.php tests\PublisherRepositoryTest.php tests\Publisher\PublisherRouteIntegrationTest.php`
+    -> included in targeted Publisher pass, passing.
+  - `cd backend && vendor\bin\phpunit tests\Contract\PublisherOpenApiContractTest.php tests\PublisherRouteContractTest.php`
+    -> 2 tests, 28 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+  - `cd backend && composer test:coverage` -> 412 tests, 2950 assertions,
+    Classes/Methods/Lines all 100%.
 - Repo/scope: backend
 - Module/files area: slot model, preset/custom/responsive size validation,
   self-service slot creation after site verification, slot health metadata,
@@ -409,6 +468,28 @@ Global rules for all workers:
 
 ## Task 26: Reporting Aggregates And Dashboards
 
+- Status: completed in current implementation slice.
+- Coordination notes:
+  - Backend delegated to Raman (`gpt-5.5`, `xhigh`) for reporting aggregate
+    domain/repository/service/action/OpenAPI/tests.
+  - Frontend delegated to Newton (`gpt-5.5`, `xhigh`) for reporting API client,
+    typed dashboard data, dashboard dimension entries, and modern shadcn-like
+    dashboard presentation.
+  - PM integration pass aligned backend payload with frontend contract:
+    `portal`, `organization_id`, `range`, `totals`, `series`, and
+    `dimensions` with snake_case backend fields and camelCase frontend mapping.
+- Final verification:
+  - `cd backend && vendor\bin\phpunit tests\Reporting tests\Contract\Reports`
+  - `cd backend && composer openapi:check`
+  - `cd backend && composer test:coverage` -> 349 tests / 2324 assertions,
+    Classes/Methods/Lines 100%.
+  - `cd frontend && pnpm test -- src/api/reporting.test.ts`
+  - `cd frontend && pnpm test:coverage` -> 30 test files / 199 tests,
+    statements/branches/functions/lines 100%.
+  - `cd frontend && pnpm build`
+  - Visual QA screenshots:
+    `vertoad-task26-admin-desktop.png`,
+    `vertoad-task26-advertiser-mobile.png`.
 - Repo/scope: frontend/backend
 - Module/files area: backend aggregate report repositories and OpenAPI report
   paths; frontend admin/advertiser/publisher ECharts dashboards and filter
@@ -427,12 +508,38 @@ Global rules for all workers:
 
 ## Task 27: Attribution, Archive, And DuckDB Cold Queries
 
+- Status: completed in current implementation slice.
+- Coordination notes:
+  - Backend attribution RED tests delegated to Heisenberg (`gpt-5.5`,
+    `xhigh`) for server API conversion, browser pixel conversion, last-click
+    attribution, idempotent event IDs, and OpenAPI contract expectations.
+  - Backend archive/cold-query RED tests delegated to Maxwell (`gpt-5.5`,
+    `xhigh`) for Parquet-style partition manifests and asynchronous DuckDB
+    cold-query job metadata.
+  - Production implementation was integrated locally because Task 27 touches
+    shared backend routing, DI, OpenAPI, and full coverage gates.
 - Repo/scope: backend
 - Module/files area: conversion pixel, Server API, last-click attribution,
   configurable windows, Parquet archive jobs by `event_type/date/hour`, archive
   manifests, async DuckDB query jobs, OpenAPI archive/query paths.
 - Prerequisites: Task 25 Cron API; Task 26 reporting aggregates; object storage
   abstraction.
+- Implemented:
+  - Attribution domain/repository/service/actions for `/api/v1/attribution/conversions`
+    and `/api/v1/attribution/pixel`, with JSON envelope responses, last-click
+    model, default/override windows, and conversion-event idempotency.
+  - Archive domain/repository/services/actions for `/api/v1/archive/jobs`,
+    `/api/v1/archive/manifests/{manifest_id}`, `/api/v1/archive/cold-queries`,
+    and `/api/v1/archive/cold-queries/{job_id}`.
+  - OpenAPI 3.1 paths and schemas for conversion requests/results,
+    attribution metadata, archive manifests/partitions, and cold-query jobs.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Attribution tests\Contract\Attribution tests\Archive tests\Contract\Archive`
+    -> 21 tests, 116 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=41`.
+  - `cd backend && composer test:coverage` -> 370 tests, 2446 assertions,
+    Classes/Methods/Lines all 100%.
 - Acceptance checks/commands:
   - `cd backend && vendor/bin/phpunit tests/Attribution`
   - `cd backend && vendor/bin/phpunit tests/Archive`
@@ -444,6 +551,48 @@ Global rules for all workers:
 
 ## Task 28: Operations Logs, Config, Webhooks, And Security Hardening
 
+- Status: completed in current implementation slice.
+- Coordination notes:
+  - Backend RED contract tests delegated to Averroes (`gpt-5.5`, `xhigh`) for
+    operation error capture, raw-context permissioning, config versions,
+    webhook signing/retry, route contracts, OpenAPI expectations, and raw log
+    permission tests.
+  - Frontend operations UI delegated to Euclid (`gpt-5.5`, `xhigh`) for the
+    admin-only operations panel, typed data/API surfaces, permission-sensitive
+    raw context display, and shadcn-like low-noise panel styling.
+  - PM integration completed backend production code, OpenAPI paths/schemas, DI
+    wiring, coverage restoration, and frontend API contract realignment so the
+    client now aggregates the actual backend operations endpoints instead of a
+    synthetic dashboard payload.
+- Implemented:
+  - Backend operations domain/repository/service/action layer for PHP/API error
+    logs, redacted list responses, super-admin raw context access with
+    audit-on-view, config version creation/list/rollback, webhook delivery
+    queue/deliver/retry, backup status, restore-drill evidence, and Redis
+    hardening inventory.
+  - Eight HTTP routes under `/api/v1/operations/...` for summary, error logs,
+    raw context, config versions, rollbacks, webhook delivery lists, and
+    webhook retries.
+  - OpenAPI 3.1 Operations/Webhooks tags, route contracts, and schemas:
+    `OperationsSummary`, `OperationErrorLog`, `ConfigVersion`,
+    `WebhookDelivery`, `BackupStatus`, and `RedisHardeningInventory`.
+  - Frontend admin operations dashboard gated to `module.key === "admin"` and
+    `admin.operations.view`, with request IDs, gated/authorized raw context,
+    config rollback readiness, webhook retry status, backup drill state, and
+    Redis hardening risk indicators.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Operations tests\Webhooks tests\Contract\Operations tests\Security\RawLogPermissionTest.php`
+    -> 16 tests, 142 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=47`.
+  - `cd backend && composer test:coverage` -> 386 tests, 2588 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd frontend && pnpm test -- operations` -> 3 test files, 26 tests,
+    passing.
+  - `cd frontend && pnpm test:coverage` -> 33 test files, 225 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
 - Repo/scope: frontend/backend
 - Module/files area: backend PHP/API error capture, raw-context permissioning,
   audit-on-view, config versions and rollback, webhook signing/retry/failure
@@ -463,3 +612,647 @@ Global rules for all workers:
   issuance, ledger arithmetic, ad serving selection, or archive partition
   formats.
 
+## Task 29: Support Tickets And Feature Flags
+
+- Status: completed in current implementation slice.
+- Coordination notes:
+  - Backend coverage and integration tests were delegated to Copernicus
+    (`gpt-5.5`, `xhigh`); it completed Task 29 backend tests without changing
+    production code during its final pass.
+  - Frontend contract work was delegated to Gauss (`gpt-5.5`, `xhigh`), then
+    stopped after it reported a conflicting `key/name/entity_id` feature-flag
+    interpretation. PM integration took over the frontend contract alignment.
+  - Final PM pass used backend domain/OpenAPI as source of truth and corrected
+    the frontend support client so it no longer requires non-contract
+    `requester`, `escalated`, or `linked_entity.label` fields, and creates
+    tickets with `organization_id`, `created_by_user_id`, `description`,
+    `linked_entity`, and `attachments`.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Support tests\FeatureFlags tests\SupportFeatureFlagsRouteContractTest.php tests\Contract\SupportFeatureFlagsOpenApiContractTest.php tests\SupportFeatureFlagsPermissionTest.php`
+    -> 13 tests, 124 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=54`.
+  - `cd backend && composer test:coverage` -> 404 tests, 2836 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd frontend && pnpm test -- support` -> 3 test files, 27 tests, passing.
+  - `cd frontend && pnpm test -- feature-flags` -> 1 test file, 21 tests,
+    passing.
+  - `cd frontend && pnpm test -- SupportFeatureFlagsPanel` -> 1 test file,
+    3 tests, passing.
+  - `cd frontend && pnpm test:coverage` -> 37 test files, 273 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+- Repo/scope: frontend/backend
+- Module/files area: backend support ticket domain/services/actions/OpenAPI,
+  feature flag domain/services/actions/evaluation/OpenAPI; frontend admin
+  operations panel for ticket queues and feature flag rollout/evaluation.
+- Prerequisites: Task 08 RBAC; Task 10 audit foundation; Task 28 operations
+  dashboard shell.
+- Acceptance checks/commands:
+  - `cd backend && vendor/bin/phpunit tests/Support tests/FeatureFlags tests/Contract/Support tests/Contract/FeatureFlags`
+  - `cd backend && composer openapi:check`
+  - `cd backend && composer test:coverage`
+  - `cd frontend && pnpm test -- support`
+  - `cd frontend && pnpm test -- feature-flags`
+  - `cd frontend && pnpm test -- SupportFeatureFlagsPanel`
+  - `cd frontend && pnpm test:coverage`
+  - `cd frontend && pnpm build`
+  - Manual check: organization users can only see their own tickets; support
+    agents/admins can work assigned or urgent tickets; broad feature flag
+    publishing requires platform publish permission and writes audit.
+- Conflict boundaries / files not to touch: do not change core auth token
+  issuance, ledger arithmetic, ad serving selection, archive partition formats,
+  or existing operations raw-log behavior.
+
+## Task 30: Sensitive Route Permission Hardening
+
+- Status: backend route-permission hardening slice completed in current
+  implementation pass; broader OAuth2 productionization and remaining
+  placeholder infrastructure gaps are still open.
+- Coordination notes:
+  - Feynman (`gpt-5.5`, `xhigh`) completed the read-only sensitive route
+    permission matrix and was closed after PM review.
+  - Peirce (`gpt-5.5`, `xhigh`) completed a read-only review of the permission
+    hardening test strategy. Its findings drove the method/path tuple route
+    contract test and the platform-permission middleware semantics.
+  - PM implementation owned the production route wiring to avoid conflicts in
+    `backend/config/routes.php`.
+- Implemented:
+  - Added fine-grained `RequirePermissionMiddleware` coverage for billing
+    withdrawals, campaigns, creative review, reports, archive, operations,
+    support, and feature-flag routes.
+  - Added `PermissionRequirement::forPlatform()` and platform permission
+    handling. Super admins can access platform routes without organization
+    scope; non-super-admin staff require an organization-scoped membership with
+    the exact platform permission.
+  - Added missing permission inventory entries for withdrawal revoke/proofs,
+    webhook retry, feature-flag evaluation, and archive jobs/manifests/cold
+    queries.
+  - Updated OpenAPI security declarations so newly protected report, archive,
+    operations, support, and feature-flag paths document BearerAuth.
+  - Added `SensitiveRoutePermissionContractTest` to lock method/path-specific
+    route permission mappings and inventory coverage.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\RequirePermissionMiddlewareTest.php tests\SensitiveRoutePermissionContractTest.php tests\SupportFeatureFlagsPermissionTest.php tests\PublisherRouteContractTest.php`
+    -> 15 tests, 125 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Archive tests\Operations tests\SupportFeatureFlagsActionIntegrationTest.php tests\SupportFeatureFlagsRouteContractTest.php tests\Review\ReviewRouteIntegrationTest.php tests\Campaigns\CampaignRouteIntegrationTest.php`
+    -> 35 tests, 356 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Billing tests\Storage\WithdrawalProofTest.php tests\Reporting tests\Contract\Reports`
+    -> 58 tests, 388 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\AppContainerTest.php tests\Contract`
+    -> 15 tests, 157 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+- Remaining work:
+  - Add deeper real-AppFactory 403 integration tests per module where the test
+    harness still manually registers routes.
+  - Continue P0 work on production OAuth2, real ad serving/candidate selection,
+    Redis-backed event buffering, production storage/AI providers, and Cron job
+    implementations.
+
+## Task 31: Frontend Shadcn-Like Visual Modernization Pass
+
+- Status: frontend visual modernization slice completed in current
+  implementation pass; remaining work exists for full route-level workflow
+  completion, Fabric.js designer, E2E/visual regression automation, and
+  production backend data wiring.
+- Coordination notes:
+  - Worker A / Kierkegaard (`gpt-5.5`, `xhigh`) owned tokens and primitives in
+    `frontend/src/styles.css`, `frontend/src/components/ui/primitives.tsx`, and
+    primitive tests. It completed and was closed after PM review.
+  - Worker C / Aristotle (`gpt-5.5`, `xhigh`) owned dashboard/charts in
+    `frontend/src/views/portal-dashboard.tsx` and
+    `frontend/src/components/charts/**`. It completed and was closed after PM
+    review.
+  - PM integration completed visual QA, found mobile horizontal overflow in
+    support/feature-flag tables, restarted the dev server to remove stale HMR
+    state, and patched the mobile table layout.
+- Implemented:
+  - Converted global tokens and primitives toward the frontend design system:
+    white canvas, black primary/active states, restrained borders, modern
+    badges, cards, fields, tabs, skeletons, and table primitives.
+  - Reduced dashboard/chart color noise by replacing saturated chart palettes
+    and colorful status classes with neutral black/gray chart styling and
+    functional badge variants.
+  - Fixed mobile support/feature-flag table overflow so admin mobile no longer
+    renders a narrow left column with large blank horizontal canvas.
+- Verification completed:
+  - `cd frontend && pnpm test -- src/components/ui src/lib` -> passed.
+  - `cd frontend && pnpm test -- portal-dashboard charts reporting` -> passed.
+  - `cd frontend && pnpm test -- src/components/operations src/components/ui src/views/portal-dashboard.test.tsx`
+    -> 4 files, 23 tests, passing.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite build
+    passed.
+  - `cd frontend && pnpm test:coverage` -> 37 test files, 274 tests,
+    statements/branches/functions/lines all 100%.
+  - Browser visual QA captured:
+    `vertoad-admin-current-desktop.png`,
+    `vertoad-admin-current-mobile.png`,
+    `vertoad-admin-mobile-responsive.png`.
+- Remaining work:
+  - Add automated Playwright/E2E and visual regression gates.
+  - Complete full workflow screens beyond dashboard shells.
+  - Implement the Fabric.js creative designer and production API data wiring.
+
+### Task 31 Follow-up: Chart Color And Dashboard Warmth Correction
+
+- Status: completed in current implementation pass.
+- Coordination notes:
+  - Wegener (`gpt-5.5`, `xhigh`) owned chart components and chart tests.
+  - Noether (`gpt-5.5`, `xhigh`) owned dashboard surface structure,
+    dashboard tests, and scoped dashboard CSS.
+  - PM/controller first requested agent status/context before using diff, then
+    integrated both workers and patched visual QA defects found in screenshots.
+- Implemented:
+  - Updated `docs/frontend-design-system.md` so the console remains restrained
+    while charts must use low-saturation professional data colors instead of
+    black/white grayscale.
+  - Added chart data tokens for spend, revenue, CTR, risk, conversion, neutral,
+    muted, and grid colors.
+  - Updated ECharts option generation to resolve CSS variables to concrete
+    colors before drawing canvas charts; this fixes browser rendering where
+    raw `var(...)` values rendered as black.
+  - Reworked dashboard reporting anatomy with a stronger reporting section,
+    modern panel classes, softer dashboard rows, KPI rhythm improvements, and
+    lighter operational chips.
+  - Fixed mobile KPI layout at narrow widths so large metric values no longer
+    clip in two-column cards.
+- Verification completed:
+  - `cd frontend && pnpm test -- charts` -> passed, 2 tests.
+  - `cd frontend && pnpm test -- portal-dashboard charts` -> passed, 11 tests.
+  - `cd frontend && pnpm test:coverage` -> passed, 37 test files / 275 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+  - Browser visual QA captured:
+    `vertoad-admin-modernized-desktop-colored.png`,
+    `vertoad-admin-modernized-mobile-colored.png`.
+- Remaining work:
+  - Add first-class automated Playwright/E2E and visual regression tests instead
+    of relying on manual screenshot inspection.
+  - Continue route-level workflow completion and Fabric.js designer work.
+
+## Task 32: Serving Candidate Repository Production Binding
+
+- Status: completed in current implementation pass for the representable
+  campaign/creative/review/slot candidate path. Advanced pacing, budget
+  reservations, frequency caps, fraud/risk scoring, geo/device request context,
+  and quality-weighted auctions remain future serving-engine work.
+- Coordination notes:
+  - Nash (`gpt-5.5`, `xhigh`) was used as a read-only explorer for the
+    `EmptyAdCandidateRepository` production no-fill risk. It reported status
+    and context before PM integration proceeded, and it did not modify files.
+  - PM implementation owned the backend write scope to avoid conflicts in
+    `backend/src/AppFactory.php`, `backend/src/Repository/Serving/**`, and
+    `backend/tests/Serving/**`.
+- Implemented:
+  - Added `DatabaseAdCandidateRepository` for `eligibleCandidatesForSlot()`.
+    It joins active campaigns to creative assets and approved creative reviews,
+    enforces approved final review decisions, usable asset status, non-empty
+    landing URLs, schedule windows, slot/site targeting, creative dimensions,
+    bid ordering, and CPM/CPC cost mapping.
+  - Rebound `AdCandidateRepositoryInterface` in `AppFactory` from the no-fill
+    `EmptyAdCandidateRepository` to the DB-backed repository.
+  - Added container coverage asserting production DI resolves
+    `AdCandidateRepositoryInterface` to `DatabaseAdCandidateRepository`.
+  - Replaced the previous "empty repo exposes missing integration" test with
+    SQLite-backed serving candidate tests covering eligible candidates,
+    bid-ordering, CPC/CPM costs, schedule/status/review/landing/targeting/size
+    exclusions, null size requests, invalid targeting payload fallback, and the
+    remaining explicit no-fill test double.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Serving\ServingRepositoryTest.php tests\Serving\AdServingServiceTest.php tests\Serving\ServingRouteIntegrationTest.php tests\AppContainerTest.php`
+    -> 24 tests, 201 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Serving\ServingRepositoryTest.php tests\AppContainerTest.php`
+    -> 9 tests, 72 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+  - `cd backend && composer test:coverage` -> 424 tests, 3147 assertions,
+    Classes/Methods/Lines all 100%.
+
+## Task 33: Redis-Backed Application Rate Limits
+
+- Status: completed in current implementation pass.
+- Coordination notes:
+  - Pasteur (`gpt-5.5`, `xhigh`) completed a read-only backend production
+    binding audit. It confirmed rate limiting was still a production risk while
+    identifying database-backed serving decisions/events as the next larger P0.
+  - PM implementation kept this slice narrowly scoped to Redis-backed rate
+    limit storage and AppFactory binding so it could be finished and fully
+    verified before the larger serving-event persistence work.
+- Implemented:
+  - Added `RedisRateLimitStore` implementing `RateLimitStoreInterface` with
+    Redis `INCR`, first-hit `EXPIRE`, configured host/port/password/database,
+    and global key prefix namespaced under `rate-limit:`.
+  - Rebound `RateLimitStoreInterface` in `AppFactory` to use
+    `RedisRateLimitStore` when the Redis extension is available, with
+    `InMemoryRateLimitStore` retained only as local/no-extension fallback.
+  - Added container coverage locking the Redis-vs-fallback binding and Redis
+    store tests covering window keys, TTL, invalid windows, configured
+    connection settings, and missing Redis extension behavior.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Security\RedisRateLimitStoreTest.php tests\Security\RedisRateLimitStoreNoExtensionTest.php tests\Security\RateLimitTest.php tests\AppContainerTest.php`
+    -> 13 tests, 93 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Security\RateLimitTest.php tests\Security\RedisRateLimitStoreTest.php tests\Cron\CronLockStoreTest.php tests\AppContainerTest.php`
+    -> 17 tests, 103 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+  - `cd backend && composer test:coverage` -> 428 tests, 3161 assertions,
+    Classes/Methods/Lines all 100%.
+- Remaining work:
+  - Implement Pasteur's recommended database-backed serving decision/event
+    persistence slice so serve, track, click, cron billing, attribution, and
+    reporting survive process boundaries.
+
+## Task 34: Publisher SDK Hosted Script Contract
+
+- Status: completed in current implementation pass.
+- Coordination notes:
+  - Boyle (`gpt-5.5`, `xhigh`) completed a read-only frontend/SDK contract
+    audit. It identified the hosted publisher snippet as a P0 contract break:
+    publishers queued `window.VertoAD.push(...)`, while the SDK replaced the
+    global without consuming that queue.
+  - PM implementation kept the write scope limited to the SDK, publisher
+    readiness snippet generation, SDK docs, and focused tests so the slice
+    could be verified before the larger workflow/API wiring work continues.
+- Implemented:
+  - Added hosted-script `push(config)` support that maps publisher snippets to
+    `createVertoAdSlot()` and exposes a frozen browser global API.
+  - Consumed pre-load queued `window.VertoAD = window.VertoAD || []` configs
+    after SDK initialization, preserving the expected async snippet contract.
+  - Made hosted slot containers optional by defaulting to the CSS-escaped
+    `slotId` selector, with explicit fallback coverage for browsers without
+    `CSS.escape`.
+  - Aligned the SDK default serve endpoint with OpenAPI by using
+    `/api/v1/ads/serve`, while keeping `servePath` configurable.
+  - Added hosted config support for `lazyLoad`, fixed `size`, responsive
+    dimensions, optional domain metadata, and explicit container overrides.
+  - Updated publisher-readiness snippet generation and frontend SDK docs to
+    describe the queued hosted-script integration accurately.
+- Verification completed:
+  - `cd frontend && pnpm test -- packages/sdk/src/index.test.ts src/modules/publisher-readiness.test.ts`
+    -> 37 tests, passing.
+  - `cd frontend && pnpm --filter @vertoad/sdk typecheck` -> passed.
+  - `cd frontend && pnpm test -- packages/sdk/src/index.test.ts`
+    -> 26 tests, passing.
+  - `cd frontend && pnpm test:coverage` -> 37 test files / 280 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+- Remaining work:
+  - Implement Pasteur's database-backed serving decision/event persistence
+    recommendation and continue route-level workflow completion.
+
+## Task 35: Database-Backed Serving Decisions, Events, Cron Buffer, And Reports
+
+- Status: completed in current implementation pass for the hot serving
+  decision/event persistence path.
+- Coordination notes:
+  - Bacon (`gpt-5.5`, `xhigh`) completed a read-only backend serving audit and
+    confirmed production still used in-memory decision/event repositories,
+    in-memory cron buffer, and in-memory report aggregation.
+  - Bernoulli (`gpt-5.5`, `xhigh`) completed a read-only contract/test audit
+    and confirmed the existing public serving/reporting OpenAPI contract did
+    not need to change if request/response fields and error codes stayed
+    stable.
+  - Both explorers were asked for context/status before PM integration
+    proceeded. They did not modify files.
+- Implemented:
+  - Added `DatabaseAdDecisionRepository` so serve decisions survive process
+    boundaries and later track/click calls can resolve the original decision.
+  - Added `DatabaseAdEventRepository`, implementing both
+    `AdEventRepositoryInterface` and `ServingEventBufferInterface`, so
+    impression/click idempotency, valid-impression gating, repeat-click window
+    checks, cron leasing, and acknowledgements are backed by database state.
+  - `acknowledge()` now marks `processed_at` instead of deleting events, so
+    cron billing can avoid re-consuming events while reporting retains valid
+    event history.
+  - Added `DatabaseReportAggregateRepository` to aggregate valid serving events
+    from the database with advertiser/publisher organization filters, day/hour
+    granularity, date ranges, and campaign/site/slot filters.
+  - Rebound `AppFactory` production DI from in-memory serving/reporting
+    repositories to the new DB-backed repositories.
+  - Added migration `20260608120000_create_serving_persistence_tables.php`
+    for `ad_serving_decisions` and `ad_serving_events` with indexes for
+    decision lookup, event idempotency, cron leasing, and reporting filters.
+  - Added DB repository tests covering cross-instance persistence, duplicate
+    event inserts, serving guard queries, cron lease/ack behavior, processed
+    event report retention, publisher-side reporting, hour granularity, and
+    invalid cron batch sizes.
+  - Extended container tests to lock the production DB-backed bindings.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Serving\DatabaseServingPersistenceRepositoryTest.php`
+    -> 5 tests, 43 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Serving\DatabaseServingPersistenceRepositoryTest.php tests\Serving\ServingRepositoryTest.php tests\Serving\AdServingServiceTest.php tests\Serving\ServingRouteIntegrationTest.php tests\Cron\EventConsumptionJobTest.php tests\Reporting\ReportAggregateRepositoryTest.php tests\Reporting\ReportServiceTest.php tests\Reporting\ReportDashboardActionTest.php tests\AppContainerTest.php`
+    -> 52 tests, 365 assertions, passing.
+  - `cd backend && composer test:coverage` -> 433 tests, 3211 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+- Remaining work:
+  - Add first-class Redis queue implementation for the pre-MySQL event buffer
+    if the production architecture must preserve Redis as the initial write
+    path before database consumption.
+  - Continue workflow completion, Fabric.js designer, and automated E2E/visual
+    regression coverage.
+
+## Task 36: Database-Backed Last-Click Attribution
+
+- Status: completed in current implementation pass.
+- Coordination notes:
+  - Meitner (`gpt-5.5`, `xhigh`) completed a read-only attribution persistence
+    audit and confirmed production still bound attribution to
+    `InMemoryAttributionEventRepository` even after serving click events became
+    DB-backed.
+  - Sartre (`gpt-5.5`, `xhigh`) completed a read-only contract/test audit and
+    confirmed the public conversion attribution API contract did not need to
+    change if response fields, nullable attribution members, status codes, and
+    `invalid_request` errors stayed stable.
+  - Both explorers were read for context/status before PM integration finished,
+    and neither modified files.
+- Implemented:
+  - Added `DatabaseAttributionEventRepository` implementing
+    `AttributionEventRepositoryInterface`.
+  - Last-click attribution now queries valid DB-backed serving click events via
+    `ad_serving_events` joined to `ad_serving_decisions`, filtering by
+    `viewer_id`, `event_type = click`, `valid = 1`, and attribution window,
+    then ordering by click time and event id for deterministic latest-click
+    selection.
+  - Conversion idempotency now persists in `attribution_conversions` instead of
+    an in-memory map.
+  - Rebound `AttributionEventRepositoryInterface` in `AppFactory` to
+    `DatabaseAttributionEventRepository`.
+  - Added migration `20260608123000_create_attribution_conversion_tables.php`
+    for `attribution_conversions` and an attribution click lookup index on
+    `ad_serving_events`.
+  - Changed `DatabaseAdDecisionRepository::save()` from delete+insert to
+    insert-or-update so existing serving events are not lost through MySQL
+    foreign-key cascades when a decision is saved again.
+  - Added DB attribution tests for cross-instance last-click lookup, invalid
+    click exclusion, attribution-window rejection, conversion idempotency,
+    compatibility click seeding, and service-level attribution from persisted
+    serving clicks without in-memory seed state.
+  - Extended container tests to lock the DB-backed attribution binding.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Attribution\DatabaseAttributionEventRepositoryTest.php`
+    -> 4 tests, 21 assertions, passing before the service integration test was
+    added.
+  - `cd backend && vendor\bin\phpunit tests\Attribution\DatabaseAttributionEventRepositoryTest.php tests\Attribution\AttributionServiceTest.php tests\Attribution\AttributionRouteIntegrationTest.php tests\Serving\DatabaseServingPersistenceRepositoryTest.php tests\AppContainerTest.php tests\Contract\Attribution\AttributionOpenApiContractTest.php`
+    -> 24 tests, 183 assertions, passing.
+  - `cd backend && composer test:coverage` -> 439 tests, 3244 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+- Remaining work:
+  - Add first-class Redis queue implementation for the pre-MySQL event buffer
+    if the production architecture must preserve Redis as the initial write
+    path before database consumption.
+  - Continue workflow completion, Fabric.js designer, and automated E2E/visual
+    regression coverage.
+
+## Task 37: shadcn-Style Chart Color And Visual Baseline Correction
+
+- Status: completed in current implementation pass.
+- Coordination notes:
+  - Linnaeus (`gpt-5.5`, `xhigh`) completed a read-only frontend modernization
+    audit and identified the remaining legacy B2B feel as coming from card
+    mosaics, equal-weight shadows, uppercase micro-labels, nested subtle
+    panels, and chart helpers still using neutral UI tokens.
+  - Epicurus (`gpt-5.5`, `xhigh`) completed a read-only ECharts color audit and
+    confirmed chart series were colored, but tooltip, axis, legend, donut
+    separators, labels, and shadows still leaned on black/gray app-chrome
+    tokens.
+  - Both subagents were read through their returned context before PM
+    integration. Neither modified files.
+- Implemented:
+  - Updated `docs/frontend-design-system.md` to clarify that the black/white
+    visual rule applies to application chrome, while charts and data signals
+    must use professional color.
+  - Added shadcn-compatible `--chart-1` through `--chart-5` tokens, semantic
+    business aliases, and chart-specific axis, label, tooltip, separator, and
+    shadow tokens.
+  - Changed `TrendChart` and `MixChart` to resolve CSS custom properties,
+    including `var(--chart-*)` aliases, before passing colors to ECharts.
+  - Moved chart tooltip, legend, axis, pie separator, label line, and hover
+    shadow away from raw foreground/border/muted/surface tokens.
+  - Reduced the default Card shadow, removed the two-column first KPI span, and
+    added restrained data-color accents to reporting panels, KPI icons, and
+    report-dimension entries.
+  - Flattened workflow inner panels and removed decorative uppercase treatment
+    from workflow labels.
+- Verification completed:
+  - `cd frontend && pnpm test -- src/components/charts/charts.test.tsx`
+    -> 2 tests, passing.
+  - `cd frontend && pnpm test:coverage` -> 37 test files / 280 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+- Remaining work:
+  - Continue broader workflow-level shadcn component refactors for campaign and
+    publisher setup screens.
+
+## Task 38: Campaign Workflow shadcn Primitive Migration
+
+- Status: completed in current implementation pass for the campaign readiness
+  workflow slice.
+- Coordination notes:
+  - Descartes (`gpt-5.5`, `xhigh`) completed a read-only publisher workflow
+    audit and recommended keeping publisher method/preset cards stable while a
+    later slice migrates publisher section tabs and input fields.
+  - Avicenna (`gpt-5.5`, `xhigh`) completed a read-only campaign workflow
+    audit and confirmed the safe slice was limited to campaign Tabs,
+    Field/Input controls, and optional ToggleGroup semantics.
+  - Both agents were read through their returned context before integration.
+    Neither modified files.
+- Implemented:
+  - Added `ToggleGroup` and `ToggleGroupItem` primitives with pressed state,
+    `data-state`, and change callbacks.
+  - Migrated `CampaignReadinessPanel` section switching from hand-written
+    `role="tab"` buttons to the local `Tabs`, `TabsList`, `TabsTrigger`, and
+    `TabsPanel` primitives.
+  - Migrated campaign numeric fields from raw `label > input` markup to
+    `Field`, `FieldLabel`, and `Input`, preserving accessible labels, min
+    values, and numeric sanitization behavior.
+  - Migrated the campaign billing model selector to `ToggleGroup` while keeping
+    CPM/CPC behavior and launch readiness calculations stable.
+  - Extended styles so `ToggleGroup` shares the restrained segmented-control
+    treatment without disrupting existing publisher controls.
+  - Added primitive-level and campaign-level tests for Tabs, Field/Input, and
+    ToggleGroup accessibility contracts.
+- Verification completed:
+  - `cd frontend && pnpm test -- src/components/campaign/CampaignReadinessPanel.test.tsx src/components/ui/primitives.test.tsx`
+    -> 2 test files / 13 tests, passing.
+  - `cd frontend && pnpm test:coverage` -> 37 test files / 282 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+- Remaining work:
+  - Implement the publisher workflow primitive migration in a follow-up slice.
+
+## Task 39: Publisher Workflow shadcn Migration And Visible i18n Hardening
+
+- Status: completed in current implementation pass for the publisher workflow
+  primitive slice and visible console/support i18n cleanup.
+- Coordination notes:
+  - PM reread `goal.md` before this slice, with focus on React + Vite +
+    shadcn/ui Modern SaaS Ad Console, publisher verification/slot/SDK workflow,
+    ECharts reporting, frontend testing, and the still-open Redis-first event
+    buffer requirement.
+  - Popper (`gpt-5.5`, `xhigh`) returned the backend Redis-first serving event
+    buffer audit and confirmed the current production binding remains DB-first;
+    this result was read before backend delegation continued.
+  - Fermat (`gpt-5.5`, `xhigh`) was dispatched as a backend worker for the
+    Redis-first serving event buffer implementation. Its work is isolated to
+    backend files and remains a separate integration track.
+- Implemented:
+  - Migrated `PublisherSiteSetupPanel` section switching from hand-written tab
+    buttons to local `Tabs`, `TabsList`, `TabsTrigger`, and `TabsPanel`
+    primitives.
+  - Migrated publisher domain/token and custom slot dimensions to `Field`,
+    `FieldLabel`, and `Input`, preserving labels, min values, and SDK snippet
+    behavior.
+  - Migrated publisher size mode selection to `ToggleGroup` /
+    `ToggleGroupItem`, while keeping verification method and preset cards as
+    domain-specific card buttons.
+  - Replaced the publisher readiness check cards with a shadcn-style table and
+    localized the status column through shared dictionary copy.
+  - Added dictionary coverage for App shell labels, account actions, mobile
+    drawer labels, workspace navigation aria labels, and the admin
+    support/feature-flag panel.
+  - Wired `SupportFeatureFlagsPanel` to i18n for section labels, totals, table
+    headers, empty owner/attachment text, note counts, and nullable rollout
+    windows, while preserving backend ticket/flag data as returned.
+  - Updated App restricted and shell tests so localized labels are the contract
+    instead of hard-coded English.
+- Verification completed:
+  - `cd frontend && pnpm test -- src/components/publisher/PublisherSiteSetupPanel.test.tsx src/components/operations/SupportFeatureFlagsPanel.test.tsx src/App.test.tsx src/i18n/i18n.test.tsx`
+    -> 4 test files / 23 tests, passing.
+  - `cd frontend && pnpm test -- src/i18n/i18n.test.tsx src/components/operations/SupportFeatureFlagsPanel.test.tsx`
+    -> 2 test files / 12 tests, passing after nullable rollout-window type
+    hardening.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+  - `cd frontend && pnpm test:coverage` -> 37 test files / 283 tests,
+    statements/branches/functions/lines all 100%.
+- Remaining work:
+  - Continue scanning remaining visible frontend components for hard-coded
+    shell copy, especially operations/auth/organization surfaces that still
+    predate the fuller i18n pass.
+  - Integrate and verify the Redis-first serving event buffer backend slice.
+  - Add automated Playwright/E2E and visual regression gates for the modernized
+    shadcn console flows.
+
+## Task 40: Redis-First Event Buffer Verification And Next Parallel Slices
+
+- Status: backend Redis-first event buffer verified in the PM thread; frontend
+  Fabric designer and Redis integration-risk hardening remain in parallel
+  subagent execution.
+- Coordination notes:
+  - PM reread `goal.md` before this slice, with focus on Redis event buffering,
+    protected Cron APIs, OpenAPI 3.1 contract accuracy, frontend i18n,
+    Fabric.js creative designer, ECharts/shadcn Modern SaaS visuals, and the
+    100% unit coverage gate.
+  - Fermat (`gpt-5.5`, `xhigh`) returned its backend Redis-first serving event
+    buffer implementation context. The result was read directly before any
+    integration decision; the agent was not killed based on diff-only signals.
+  - Completed agents with read results were closed only after their context was
+    captured, freeing capacity for new parallel workers.
+  - Einstein (`gpt-5.5`, `xhigh`) was dispatched for the frontend Fabric.js
+    creative designer, visible i18n, and modern shadcn visual slice.
+  - Ampere (`gpt-5.5`, `xhigh`) was dispatched for Redis 8.8 integration
+    harness/documentation and production risk hardening. Both workers were told
+    they are not alone in the worktree and must not revert other edits.
+- Verified in PM thread:
+  - `cd backend && composer test:coverage` -> 454 tests / 3290 assertions,
+    Classes 100.00%, Methods 100.00%, Lines 100.00%.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+  - `cd frontend && pnpm test:coverage` -> 37 test files / 283 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+- Current tracking:
+  - Einstein has created
+    `frontend/src/components/creative/CreativeDesignerPanel.test.tsx`; the
+    component implementation had not landed at the time of this PM update, so
+    the agent was nudged with context instead of being stopped.
+  - Ampere had not yet landed a visible file change at the time of this PM
+    update; it was nudged to prefer a skip-by-default real Redis integration
+    harness when no Redis 8.8 service is available.
+- Remaining work:
+  - Integrate the creative designer slice and re-run frontend coverage/build.
+  - Integrate Redis integration harness/docs and re-run backend coverage plus
+    OpenAPI contract checks.
+  - Add visual/E2E gates for key advertiser, publisher, admin, SDK, and auth
+    flows after the designer route is present.
+
+## Task 41: User Redis Connection And Predis Production Fallback
+
+- Status: completed in PM thread.
+- Coordination notes:
+  - PM reread `goal.md` before the slice and again before final verification,
+    with focus on Redis 8.8 event buffering, app Redis rate limits, Cron locks,
+    production no-fallback behavior, OpenAPI accuracy, frontend i18n, and 100%
+    coverage gates.
+  - Poincare (`gpt-5.5`, `xhigh`) was dispatched as a read-only sidecar to
+    inspect the Redis fallback and docs risk. Its context was read before final
+    hardening; it was not judged from diff alone.
+- Implemented:
+  - Connected the backend to the user-provided Redis endpoint through
+    gitignored `backend/.env`; no Redis secret was added to tracked files.
+  - Added `predis/predis` as a project dependency so Windows/PHP runtimes
+    without the native `redis` extension can still use Redis.
+  - Added `RedisClientInterface`, native phpredis and Predis adapters, a Redis
+    client factory, and tests covering driver selection, command wrapping,
+    AUTH/SELECT pipeline behavior, and missing-extension error paths.
+  - Updated serving event buffering, Cron locks, and rate limits to use the
+    shared Redis client abstraction.
+  - Enforced that production/staging serving events, Cron locks, and rate
+    limits do not silently fall back to memory when Redis credentials are
+    missing.
+  - Added `REDIS_DRIVER=auto` to configuration and deployment docs.
+- Verification completed:
+  - Real Redis smoke using the gitignored local `.env` -> `PredisRedisClient`,
+    `exists=yes`, `value=ok`.
+  - `cd backend && composer test:coverage` -> 470 tests / 3340 assertions,
+    Classes 100.00%, Methods 100.00%, Lines 100.00%.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=61`.
+  - `cd frontend && pnpm test:coverage` -> 39 test files / 298 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm test:smoke` -> 1 file / 10 tests, passing.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed.
+- Remaining risk:
+  - The provided Redis password is shorter than the 32+ character strong
+    password required by `goal.md` for password-only public Redis. The real
+    Redis integration harness remains intentionally strict about strong
+    passwords.
+  - Continue expanding real-browser visual coverage across advertiser,
+    publisher, auth, SDK, and operations workflows.
+
+## Task 42: Real Browser Visual Smoke Gate
+
+- Status: completed in PM thread.
+- Implemented:
+  - Added Playwright as a frontend dev dependency.
+  - Added `frontend/scripts/visual-browser-smoke.ts`, which starts Vite preview
+    from the production build, opens Chromium in desktop and mobile viewports,
+    checks that the app shell is nonblank, ECharts canvases render with real
+    dimensions, chart tokens are colorful rather than grayscale-only, the page
+    has no horizontal overflow, and the locale switch interaction updates
+    visible i18n copy.
+  - Added `pnpm test:visual:browser` to run build plus the browser gate.
+  - Screenshots are written under `frontend/node_modules/.tmp/visual-browser-smoke`
+    so visual artifacts do not enter the repository.
+- Verification completed:
+  - `cd frontend && pnpm test:visual:browser` -> SDK build, TypeScript build,
+    Vite production build, desktop Chromium smoke, and mobile Chromium smoke
+    all passed.
+  - `cd frontend && pnpm test:coverage` -> 39 test files / 298 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm test:smoke` -> 1 file / 10 tests, passing.
+- Remaining work:
+  - Extend the browser gate from admin overview to advertiser creative,
+    publisher setup, auth, billing, support, and SDK embed flows.
