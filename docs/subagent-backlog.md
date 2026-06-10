@@ -1234,7 +1234,7 @@ Global rules for all workers:
 
 ## Task 42: Real Browser Visual Smoke Gate
 
-- Status: completed in PM thread.
+- Status: completed and expanded in PM thread.
 - Implemented:
   - Added Playwright as a frontend dev dependency.
   - Added `frontend/scripts/visual-browser-smoke.ts`, which starts Vite preview
@@ -1243,16 +1243,35 @@ Global rules for all workers:
     dimensions, chart tokens are colorful rather than grayscale-only, the page
     has no horizontal overflow, and the locale switch interaction updates
     visible i18n copy.
+  - Expanded the real browser gate across admin operations, publisher site/slot
+    setup, publisher withdrawals, advertiser campaigns, auth login, advertiser
+    billing, publisher support tickets, advertiser webhooks, and the Fabric
+    designer mouse/touch interaction paths.
+  - Added campaign workflow browser coverage for CPC budget-risk handling,
+    CPM-ready submission, draft save, AI pre-review submission, and review-tab
+    rendering against mocked Campaign API envelopes.
+  - Tightened the campaign billing-model field row to a grid layout so the
+    shadcn-style toggle group stays inside its panel and remains pointer
+    clickable in production Chromium.
+  - Added `frontend/scripts/sdk-embed-browser-smoke.ts` plus
+    `pnpm test:visual:sdk` to validate the hosted SDK bundle in a mock
+    publisher page, including queued script loading, sandbox iframe attributes,
+    first-party `viewer_id` reuse, callbacks, fallback placeholder behavior,
+    mobile rendering, and horizontal overflow.
   - Added `pnpm test:visual:browser` to run build plus the browser gate.
-  - Screenshots are written under `frontend/node_modules/.tmp/visual-browser-smoke`
-    so visual artifacts do not enter the repository.
+  - Screenshots are written under
+    `frontend/node_modules/.tmp/visual-browser-smoke` and
+    `frontend/node_modules/.tmp/sdk-embed-browser-smoke` so visual artifacts do
+    not enter the repository.
 - Verification completed:
   - `cd frontend && pnpm test:visual:browser` -> SDK build, TypeScript build,
-    Vite production build, desktop Chromium smoke, and mobile Chromium smoke
-    all passed.
-  - `cd frontend && pnpm test:coverage` -> 39 test files / 298 tests,
+    Vite production build, and all desktop/mobile Chromium workflow checks
+    passed.
+  - `cd frontend && pnpm test:visual:sdk` -> SDK build, desktop hosted embed,
+    reload viewer reuse, fallback placeholder, and mobile hosted embed passed.
+  - `cd frontend && pnpm typecheck` -> passed.
+  - `cd frontend && pnpm test:coverage` -> 51 test files / 520 tests,
     statements/branches/functions/lines all 100%.
-  - `cd frontend && pnpm test:smoke` -> 1 file / 10 tests, passing.
 - Remaining work:
-  - Extend the browser gate from admin overview to advertiser creative,
-    publisher setup, auth, billing, support, and SDK embed flows.
+  - No known Task 42 browser-gate gap remains; keep adding route-specific real
+    browser checks as new goal slices land.
