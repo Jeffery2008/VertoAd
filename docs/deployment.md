@@ -69,3 +69,32 @@ Security note: the current architecture allows public Redis with password-only
 protection, which is high risk. Use a 32+ character random password, disable
 dangerous commands where the provider allows it, monitor failed auth/connect
 attempts, and prefer IP allowlisting or TLS when available.
+
+### AI Review
+
+AI creative pre-review is part of the production review workflow and must use a
+real OpenAI-compatible provider outside `local`/`testing`. `prod`/`staging` must
+fail fast when the provider identity is incomplete instead of falling back to the
+deterministic local provider.
+
+Required runtime variables:
+
+```text
+AI_REVIEW_BASE_URL
+AI_REVIEW_API_KEY
+AI_REVIEW_MODEL
+```
+
+Recommended runtime variables:
+
+```text
+AI_REVIEW_PROMPT
+AI_REVIEW_TIMEOUT_SECONDS
+AI_REVIEW_MAX_INPUT_TOKENS
+AI_REVIEW_MAX_OUTPUT_TOKENS
+AI_REVIEW_TEMPERATURE
+```
+
+Keep staging and production on separate provider credentials or API keys, and
+rotate the key through the deployment secret store instead of committing it to
+the repository.
