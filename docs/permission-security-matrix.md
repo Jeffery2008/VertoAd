@@ -77,7 +77,7 @@ Legend:
 | Billing, ledger, recharge, withdrawal | R/W/A/S platform | R platform, limited manual notes | R/W/A/S platform finance actions | R linked billing evidence only | R linked ticket evidence only | R/W own recharge redemption and billing views | R own spend/ledger views | R own API-billing metadata | R/W own withdrawals and earnings | R own earnings only |
 | Campaigns, creatives, review | R/W/A/S platform | R/W platform ops actions | R spend context only | R/W/A review decisions | R linked ticket context | R/W/A own campaigns and submit review | R/W own campaigns and creatives | R own technical delivery metadata | R linked ad-slot effects only | R linked ad-slot effects only |
 | Publisher sites and slots | R/W/A/S platform | R/W/A platform ops actions | R revenue context only | R/W/A review/verifications | R linked ticket context | R placement/report context only | R placement/report context only | R placement/API context only | R/W/A own verified sites and slots | R/W own sites and slots, no destructive actions |
-| SDK, API clients, webhooks | R/W/A/S platform | R/W platform diagnostics, no secret reveal | R billing webhook status only | R review webhook context only | R linked ticket diagnostics | R/W/A own clients/webhooks, secret rotate | R own integration status | R/W/A own clients/webhooks, secret rotate | R own SDK setup | R own SDK setup |
+| SDK, API clients, webhooks, attribution | R/W/A/S platform | R/W platform diagnostics, no secret reveal | R billing webhook status only | R review webhook context only | R linked ticket diagnostics | R/W/A own clients/webhooks/conversion API, secret rotate | R own integration status | R/W/A own clients/webhooks/conversion API, secret rotate | R own SDK setup | R own SDK setup |
 | Reports | R platform all | R platform ops reports | R platform finance reports | R review/risk reports | R linked support reports | R own advertiser reports | R own advertiser reports | R own API/delivery reports | R own publisher reports | R own publisher reports |
 | Config and feature flags | R/W/A/S platform | R/W draft platform, no security secrets | R finance config only | R review config only | - | R own enabled feature metadata | R own enabled feature metadata | R own API feature metadata | R own enabled feature metadata | R own enabled feature metadata |
 | Audit and error logs | R/W/A/S/Raw platform | R platform redacted logs | R finance audit and redacted billing errors | R review audit only | R linked support audit only | R own org audit, redacted | R own org audit, redacted | R own API audit, redacted | R own org audit, redacted | R own org audit, redacted |
@@ -150,6 +150,10 @@ Legend:
 - Advertiser developers can manage technical clients and webhooks for their own
   advertiser organization, but cannot access billing secrets or member admin by
   default.
+- Server-side conversion API writes require `attribution.conversion.write.own`.
+  Client Credentials tokens are scoped to the OAuth client's advertiser
+  organization and must not be allowed to write or attribute conversions for any
+  other advertiser organization.
 - Publisher API access is read/setup-oriented until the product explicitly
   opens publisher write APIs.
 - Webhook failure logs shown to non-super roles must redact payload secrets,
@@ -303,7 +307,7 @@ when implementing endpoints, but must keep code names stable once exposed.
 | Billing | `billing.ledger.read.own`, `billing.ledger.read.platform`, `billing.ledger.adjust.platform`, `billing.recharge_key.generate.platform`, `billing.recharge_key.view_plaintext.platform`, `billing.recharge_key.redeem.own`, `billing.withdrawal.request.own`, `billing.withdrawal.review.platform`, `billing.withdrawal.mark_paid.platform` |
 | Campaign/review | `campaign.read.own`, `campaign.write.own`, `campaign.status.update.own`, `creative.read.own`, `creative.write.own`, `review.queue.read.platform`, `review.creative.decide.platform`, `review.site.decide.platform`, `review.override.platform` |
 | Publisher | `publisher.site.read.own`, `publisher.site.write.own`, `publisher.site.verify.own`, `publisher.site.status.update.platform`, `publisher.slot.read.own`, `publisher.slot.write.own`, `publisher.slot.status.update.platform` |
-| SDK/API/webhooks | `sdk.integration.read.own`, `sdk.oauth_client.read.own`, `sdk.oauth_client.write.own`, `sdk.oauth_client.rotate_secret.own`, `sdk.oauth_client.manage.platform`, `webhook.read.own`, `webhook.write.own`, `webhook.secret.rotate.own`, `webhook.delivery.read.own`, `webhook.delivery.read.platform` |
+| SDK/API/webhooks/attribution | `sdk.integration.read.own`, `sdk.oauth_client.read.own`, `sdk.oauth_client.write.own`, `sdk.oauth_client.rotate_secret.own`, `sdk.oauth_client.manage.platform`, `webhook.read.own`, `webhook.write.own`, `webhook.secret.rotate.own`, `webhook.delivery.read.own`, `webhook.delivery.read.platform`, `attribution.conversion.write.own` |
 | Reports | `report.read.own`, `report.read.platform`, `report.finance.read.platform`, `report.review.read.platform`, `report.export.own`, `report.export.platform`, `report.raw_event.export.platform` |
 | Config/flags | `config.read.platform`, `config.write.platform`, `config.publish.platform`, `config.rollback.platform`, `feature_flag.read.platform`, `feature_flag.write.platform`, `feature_flag.publish.platform` |
 | Audit/logs | `audit.read.own`, `audit.read.platform`, `audit.read.linked`, `ops.error_log.read_redacted.platform`, `ops.error_log.read_redacted.own`, `ops.error_log.view_raw.platform`, `ops.raw_export.platform` |

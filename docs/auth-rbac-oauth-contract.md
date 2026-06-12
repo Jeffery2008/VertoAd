@@ -49,6 +49,11 @@ expectations. It aligns `goal.md`, `AGENT.md`,
   localhost development redirects may be allowed only by explicit validation.
 - Scope grants must be constrained by the client configuration, organization
   boundary, user permissions, and product portal type.
+- Resource access with an OAuth access token must check the token scopes at
+  runtime in addition to the organization boundary. Client Credentials tokens
+  authenticate the OAuth client even though `user_id` is null, and their
+  organization binding must come from the issued token/client, not a
+  client-supplied query parameter.
 - Secret display, secret rotation, redirect URI changes, and scope expansion
   are sensitive operations and must write audit events.
 
