@@ -110,6 +110,13 @@ store. Never commit real R2/S3 credentials, account IDs tied to private
 deployments, or production bucket names in example files beyond placeholder
 values.
 
+Creative upload limits are not deployment variables. Upload intent TTL, blocked
+extensions/content types, per-type size, dimensions, video duration, allowed
+content types, and magic signatures are read from the active
+`system_config_versions.assets.upload_policy` record. Keep only the S3/R2
+endpoint, bucket, public asset base URL, and access secrets in `.env` or the
+deployment secret store.
+
 ### AI Review
 
 AI creative pre-review is part of the production review workflow and must use a

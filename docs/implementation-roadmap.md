@@ -157,8 +157,12 @@ Frontend deliverables:
 - Admin review queues for AI pre-review output and human final decisions.
 
 Backend deliverables:
-- Presigned asset upload/confirm flow, file validation by extension, MIME, magic
-  bytes, size, dimensions, video duration/resolution, and snapshot jobs.
+- Presigned asset upload/confirm flow driven by
+  `system_config_versions.assets.upload_policy`, including upload intent TTL,
+  blocked extensions/content types, per-type allowed content types, magic bytes,
+  size, dimensions, video duration/resolution, and snapshot jobs.
+- S3/R2 endpoint, bucket, public base URL, and access secrets remain deployment
+  runtime settings; upload limits are not `.env` variables.
 - Creative, template, campaign, targeting, schedule, bid, landing page, and
   review state models.
 - AI review provider abstraction for OpenAI-compatible APIs with configurable
@@ -170,7 +174,8 @@ Backend deliverables:
 Contracts deliverables:
 - OpenAPI for uploads, creatives, templates, campaigns, targeting, review,
   AI-review configuration, and review webhooks.
-- Creative JSON schema and allowed video/image constraints.
+- Creative JSON schema and documentation for the policy-backed upload
+  constraints.
 
 Tests deliverables:
 - Upload validator tests, Fabric JSON schema tests, AI provider mock tests,
