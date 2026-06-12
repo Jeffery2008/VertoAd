@@ -117,6 +117,49 @@ content types, and magic signatures are read from the active
 endpoint, bucket, public asset base URL, and access secrets in `.env` or the
 deployment secret store.
 
+### Archive / DuckDB Cold Data
+
+Production and staging must use the real DuckDB + S3-compatible archive
+adapters. Local and test environments may use deterministic/fixture adapters so
+unit tests do not require DuckDB or object storage.
+
+Required runtime variables outside `local`/`testing`:
+
+```text
+ARCHIVE_WRITER=duckdb-s3
+ARCHIVE_COLD_QUERY_RUNNER=duckdb-s3
+ARCHIVE_RAW_EVENTS_BASE_OBJECT_KEY=s3://<archive-bucket>/raw-events
+ARCHIVE_QUERY_RESULTS_BASE_OBJECT_KEY=s3://<archive-bucket>/query-results
+ARCHIVE_DUCKDB_BINARY=C:\tools\duckdb\duckdb.exe
+ARCHIVE_TEMP_DIR=C:\vertoad\archive-tmp
+ARCHIVE_COMMAND_TIMEOUT_SECONDS=120
+ARCHIVE_MAX_SCANNED_OBJECTS=500
+ARCHIVE_MAX_RESULT_BYTES=10485760
+```
+
+`archive-parquet` writes real Parquet partition objects through the DuckDB CLI
+using `event_type/date/hour` paths and uploads them through the same
+S3-compatible SDK configuration used for R2/S3. `duckdb-cold-query` downloads
+completed manifest objects to `ARCHIVE_TEMP_DIR`, creates a DuckDB `archive`
+view over those Parquet files, executes a single read-only `SELECT`, and uploads
+the JSON result object to `ARCHIVE_QUERY_RESULTS_BASE_OBJECT_KEY`.
+
+The external scheduler should call jobs in this order for cold data:
+
+```text
+GET /api/v1/cron/jobs/redis-events-consume/run
+GET /api/v1/cron/jobs/aggregate-statistics/run
+GET /api/v1/cron/jobs/archive-parquet/run
+GET /api/v1/cron/jobs/duckdb-cold-query/run
+```
+
+Keep staging and production on separate buckets or bucket-level isolation.
+`ARCHIVE_TEMP_DIR` must be writable by the Apache/PHP user and should be on a
+local disk with enough space for the largest configured query scan and result.
+The DuckDB binary is an operational dependency; verify it during deployment with
+the backend health check and targeted archive tests before enabling cold-query
+jobs.
+
 ### AI Review
 
 AI creative pre-review is part of the production review workflow and must use a
