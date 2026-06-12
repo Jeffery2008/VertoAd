@@ -121,27 +121,31 @@ deployment secret store.
 
 AI creative pre-review is part of the production review workflow and must use a
 real OpenAI-compatible provider outside `local`/`testing`. `prod`/`staging` must
-fail fast when the provider identity is incomplete instead of falling back to the
-deterministic local provider.
+fail fast when the versioned provider policy or provider API key is incomplete
+instead of falling back to the deterministic local provider.
 
-Required runtime variables:
+Required runtime secret:
 
 ```text
-AI_REVIEW_BASE_URL
 AI_REVIEW_API_KEY
-AI_REVIEW_MODEL
 ```
 
-Recommended runtime variables:
+Required versioned business configuration:
 
 ```text
-AI_REVIEW_PROMPT
-AI_REVIEW_TIMEOUT_SECONDS
-AI_REVIEW_MAX_INPUT_TOKENS
-AI_REVIEW_MAX_OUTPUT_TOKENS
-AI_REVIEW_TEMPERATURE
+system_config_versions.review.ai_policy.enabled=true
+system_config_versions.review.ai_policy.provider=openai_compatible
+system_config_versions.review.ai_policy.base_url
+system_config_versions.review.ai_policy.model
+system_config_versions.review.ai_policy.prompt
+system_config_versions.review.ai_policy.timeout_seconds
+system_config_versions.review.ai_policy.max_input_tokens
+system_config_versions.review.ai_policy.max_output_tokens
+system_config_versions.review.ai_policy.temperature
 ```
 
 Keep staging and production on separate provider credentials or API keys, and
 rotate the key through the deployment secret store instead of committing it to
-the repository.
+the repository. Provider base URL, model, prompt, timeout, token limits, and
+temperature are not deployment variables; change them through auditable config
+versions so rollback uses the same operations path as other business policy.
