@@ -180,6 +180,27 @@ scoped to their role and tenant.
   organization scope, denied permission, and cross-tenant denial through stable
   error codes.
 
+## Organization Member Mutation Contract
+
+- `POST /api/v1/organizations/{organization_id}/members` invites one member and
+  requires `organizations.members.manage`.
+- Invite requests require `email` as a valid email address and `role_id` as a
+  managed organization role ID. No display-name or profile fields are writable
+  through the current invite contract.
+- `PATCH /api/v1/organizations/{organization_id}/members/{member_id}` replaces
+  the member role and requires `role_id`.
+- `DELETE /api/v1/organizations/{organization_id}/members/{member_id}` removes
+  the member from the organization.
+- Successful invite and role-update responses use the standard envelope with
+  `data.member` shaped as `OrganizationMember`.
+- Successful removal responses use the standard envelope with
+  `data.removed=true`.
+- Member mutations must document and return controlled envelope errors for
+  `400`, `401`, `403`, `404`, `409`, and `422`. Stable error codes include
+  `invalid_organization`, `authentication_required`,
+  `invalid_organization_member`, `organization_member_conflict`, and
+  `organization_member_not_found`.
+
 ## Endpoint Contract Seed
 
 Phase 2 workers should document and implement these endpoint groups with the
@@ -199,6 +220,10 @@ rules above:
 - `POST /api/v1/oauth/consent`
 - `POST /api/v1/oauth/token`
 - `POST /api/v1/oauth/revoke`
+- `GET /api/v1/organizations/{organization_id}/members`
+- `POST /api/v1/organizations/{organization_id}/members`
+- `PATCH /api/v1/organizations/{organization_id}/members/{member_id}`
+- `DELETE /api/v1/organizations/{organization_id}/members/{member_id}`
 
 Implementation workers may split controllers and services differently, but
 observable API behavior, tenant enforcement, audit behavior, and OpenAPI
