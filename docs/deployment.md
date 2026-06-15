@@ -144,14 +144,48 @@ completed manifest objects to `ARCHIVE_TEMP_DIR`, creates a DuckDB `archive`
 view over those Parquet files, executes a single read-only `SELECT`, and uploads
 the JSON result object to `ARCHIVE_QUERY_RESULTS_BASE_OBJECT_KEY`.
 
+Event tables are MySQL monthly partitions with a `p_future` catch-all partition.
+Run `partition-maintenance` before archive and aggregate jobs so the lookahead
+window is created before new traffic lands in future months.
+
+Partition maintenance variable:
+
+```text
+CRON_PARTITION_MAINTENANCE_LOOKAHEAD_MONTHS=3
+```
+
+`partition-maintenance` checks both `raw_events` and `ad_serving_events`. If
+`p_future` already contains rows, the job fails closed and does not reorganize
+that table; investigate the unexpected future-dated rows before retrying.
+
 The external scheduler should call jobs in this order for cold data:
 
 ```text
+GET /api/v1/cron/jobs/partition-maintenance/run
 GET /api/v1/cron/jobs/redis-events-consume/run
 GET /api/v1/cron/jobs/aggregate-statistics/run
 GET /api/v1/cron/jobs/archive-parquet/run
 GET /api/v1/cron/jobs/duckdb-cold-query/run
 ```
+
+Recommended cadence: run `partition-maintenance` daily in staging and
+production, and manually after changing `CRON_PARTITION_MAINTENANCE_LOOKAHEAD_MONTHS`.
+The job is idempotent when all required monthly partitions already exist.
+
+Before first staging deployment, run the destructive MySQL partition rehearsal
+against a disposable MySQL 8 database:
+
+```powershell
+$env:VERTOAD_MYSQL_PARTITION_REHEARSAL='1'
+$env:VERTOAD_MYSQL_PARTITION_REHEARSAL_CONNECT_TIMEOUT_SECONDS='3'
+composer run test:mysql-partition-rehearsal -- --now=2026-10-15T00:00:00+00:00
+```
+
+The rehearsal resets the configured Phinx `testing` database, runs all
+migrations, runs partition maintenance, and verifies both hot event tables have
+the required monthly partitions plus `p_future`. The script refuses production-
+looking database names unless
+`VERTOAD_MYSQL_PARTITION_REHEARSAL_ALLOW_NON_TEST_DB=1` is set.
 
 Keep staging and production on separate buckets or bucket-level isolation.
 `ARCHIVE_TEMP_DIR` must be writable by the Apache/PHP user and should be on a
