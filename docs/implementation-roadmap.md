@@ -222,7 +222,7 @@ Dependencies: Phases 3, 4, and 5.
 
 Frontend deliverables:
 - Admin operations dashboards for serve health, Redis backlog, invalid traffic,
-  risk queues, feature flags, and config cache state.
+  risk queues, request correlations, IP geo lookups, feature flags, and config cache state.
 - Advertiser and publisher report placeholders fed by aggregate endpoints.
 
 Backend deliverables:
@@ -233,6 +233,7 @@ Backend deliverables:
 - Track endpoint for valid impressions with iframe visibility threshold and
   dwell time; click redirect endpoint with deduplication, prior impression
   checks, fraud rules, and 302 landing redirect.
+- IP geo provider registry, asynchronous lookup queue, canonical geo store, and admin lookup endpoint that never block serving.
 - Redis event buffers, rate limits, frequency caps, locks, and backlog metrics.
 - Protected GET Cron API with fixed key, IP allowlist, Redis locks, idempotent
   jobs for event consumption, aggregation, AI queues, fraud feature computation,
@@ -242,7 +243,7 @@ Backend deliverables:
 
 Contracts deliverables:
 - OpenAPI for serve, track, click redirect metadata, Cron endpoints, fraud
-  queues, feature flags, and operational metrics.
+  queues, request correlation, IP geo lookup, feature flags, and operational metrics.
 - Event schemas for serve, impression, click, video funnel, iframe interaction,
   conversion, invalid traffic, and risk decisions.
 
@@ -299,7 +300,7 @@ Frontend deliverables:
 
 Backend deliverables:
 - PHP/API error capture into database, super-admin-only raw context, redaction
-  boundaries where feasible, audit-on-view, and request correlation.
+  boundaries where feasible, audit-on-view, request correlation, and IP geo lookup/admin debugging.
 - Versioned business configuration center with rollback, cache refresh,
   validation, and full audit history.
 - Webhook signing, retry, failure logs, and delivery status.
@@ -334,4 +335,3 @@ Tests deliverables:
   records.
 - No phase is production-ready until sensitive operations are audited and role
   access is verified.
-

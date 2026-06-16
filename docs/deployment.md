@@ -6,6 +6,28 @@
 - Staging pulls `dev`.
 - Production only pulls `main` after a reviewed PR merge.
 
+## Runbooks
+
+- [Deploy Backend on Windows Server 2012](runbooks/deploy-backend-windows.md)
+- [Deploy Frontend to Cloudflare Pages](runbooks/deploy-frontend-pages.md)
+- [Rollback Runbook](runbooks/rollback.md)
+- [Acceptance Matrix](acceptance.md)
+
+## Env Validation
+
+Validate parent-repo deployment templates and real deployment env files with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify-deployment-env.ps1 -Env local -Path .\deployments\local.example.env
+powershell -ExecutionPolicy Bypass -File .\scripts\verify-deployment-env.ps1 -Env staging -Path C:\vertoad\env\staging.env
+powershell -ExecutionPolicy Bypass -File .\scripts\verify-deployment-env.ps1 -Env prod -Path C:\vertoad\env\prod.env
+powershell -ExecutionPolicy Bypass -File .\scripts\verify-deployment-env.ps1 -SelfTest
+```
+
+Local examples may contain placeholders. Staging and production examples are
+templates only; copy them into the target environment's secret location, replace
+all placeholder values, and validate the real runtime file before deployment.
+
 ## Frontend
 
 Cloudflare Pages should build from the `frontend` repository.

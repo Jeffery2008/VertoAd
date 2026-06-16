@@ -33,7 +33,7 @@ orchestration. Product code belongs in the two child repositories:
 4. Publishers verify sites, create ad slots, and install the SDK.
 5. The SDK creates a sandbox iframe served from the ads domain.
 6. Serve/track/click events enter Redis first.
-7. Protected Cron API jobs flush events into MySQL and aggregate reports.
+7. Protected Cron API jobs flush events into MySQL, resolve queued IP geo lookups, and aggregate reports.
 8. Old hot event partitions are archived to S3-compatible Parquet.
 9. Cold report queries run asynchronously through DuckDB.
 
@@ -43,7 +43,9 @@ orchestration. Product code belongs in the two child repositories:
 - OAuth2 uses Authorization Code + PKCE for the first-party SPA.
 - All sensitive operations write audit logs.
 - Raw error context is restricted to super admins.
+- Request correlation is a first-class platform primitive: operation errors, audit logs, system logs, webhook deliveries, serving events, risk decisions, and IP geo lookups are all linked by `request_id` for operations debugging.
+- `request_id` is resolved once at the HTTP entrypoint and must stay stable across all logs emitted by that request; audit, error, and system logs must not generate separate IDs for the same request.
+- IP geo is resolved asynchronously through a provider registry, Cron queue, and canonical store; serving endpoints must accept unknown geo. Admin operations may perform audited real-time IP geo lookup for log investigation, but that lookup is not a serving dependency.
 - Redis strong-password-only exposure is treated as high risk and must use long
   random credentials, dangerous command restrictions where supported, isolated
   prefixes/users, and failure alerts.
-

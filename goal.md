@@ -43,6 +43,8 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - Doctrine DBAL + Repository。
   - Phinx 管理数据库迁移。
   - Composer 提交 `composer.lock`，服务器用 `composer install --no-dev`。
+  - IP geo 不在投放请求链路同步调用第三方服务；后端提供异步 provider registry、中间层队列、Cron 解析任务和 canonical geo store。
+  - IP geo provider registry 必须支持默认免费 provider、provider 权重/故障切换、字段转换 mapping、默认国家码和 provider 级超时；provider API key 等敏感值只通过部署 secret 引用。
 - **数据库与缓存**
   - MySQL 8。
   - Redis 8.8.0 独立云应用，镜像 `index.docker.io/library/redis:8.8.0`，共享 IP 独立端口，仅强密码。
@@ -55,6 +57,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
 - **网络**
   - 前端、API、广告投放、SDK、素材访问都走 Cloudflare 代理。
   - 后端通过 Cloudflare 真实 IP 头解析访客 IP，参考 `CF-Connecting-IP`：<https://developers.cloudflare.com/fundamentals/reference/http-headers/>
+  - 解析后的真实 IP 先按哈希查询 canonical geo store；未命中时仅入队 IP geo 解析任务，serve/track/click/risk 请求不等待 provider 返回。
 
 域名规划：
 
@@ -93,6 +96,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
 - 客服工单。
 - 审计日志。
 - PHP/API 错误日志和运维大屏。
+- request_id 关联查询、管理员日志页面实时 IP geo 查询、跨审计/错误/系统/投放/风控日志的关联查询，以及 IP geo 队列/解析状态。
 - 备份恢复。
 
 系统配置：
@@ -105,7 +109,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - 计费参数。
   - Cloudflare Turnstile。
   - OpenAI-compatible AI 审核配置。
-  - 地域 API provider。
+  - IP geo provider registry/中间层策略，当前后端配置键为 `serving.geo_provider`；包含 `enabled`、`include_builtins`、`providers[]`、`batch_size`、`max_attempts`、`retry_backoff_seconds`、`cache_ttl_seconds` 和 `queue_source`。provider 使用稳定 `id`、HTTPS `endpoint_template`、`fields` 字段映射、`regions`、`weight`、`timeout_seconds`、可选 `api_key_env_var` 和 `headers`；provider API key 等敏感值只通过部署 secret 引用。
   - 通知 Webhook。
   - 功能开关。
 - 配置版本化、可回滚、全量审计。
@@ -219,8 +223,15 @@ Fabric 投放方式：
 定向：
 
 - 地域、设备、时段、站点、广告位。
-- 地域识别使用可配置 HTTP provider，默认支持 draft 中的 pconline 接口。
-- 地域结果写 Redis 缓存。
+- 地域识别使用 IP geo 中间层，不由投放请求同步调用外部 HTTP provider。
+- 业务配置维护 `serving.geo_provider` 作为异步 IP geo provider registry：每个 provider 有稳定 `id`、HTTPS `endpoint_template`、`fields` 字段映射、`regions`、`weight`、`timeout_seconds`、可选 `api_key_env_var` 和 `headers`；provider API key 等敏感值只放部署 secret。
+- 默认内置免费 provider 用于无密钥启动和本地/staging 验证，生产可通过 `include_builtins`、`providers[]`、`regions`/`weight` 和字段映射调整解析策略，不改投放代码。
+- serve/track/click/risk 请求从 canonical geo store 读取 `canonical_geo_code`，例如 `CN-SH`；未命中或过期时只写入 IP geo lookup queue，由受保护 Cron job `ip-geo-resolve` 批量解析。
+- canonical geo store 保存 IP 哈希、规范国家/省市字段、经纬度、时区、provider_id、resolved_at、raw_payload_hash 和 redacted `raw_payload_summary`。
+- 首次投放允许 unknown geo：没有 `canonical_geo_code` 时不能因为 geo 未解析而阻塞响应；只能跳过需要明确地域命中的候选，仍可投放无地域限制或其他条件满足的广告。
+- 管理员日志页面提供实时 IP geo 查询接口，用于排查，不作为投放路径依赖；接口只接收 `ip_address`，查询必须鉴权、审计，provider 选择和 canonical store 写入由后端策略决定。
+- PHP/API 错误、审计、系统日志、webhook delivery、serve/track/click 事件、risk 判定和 IP geo lookup 任务都保留 `request_id`，运维接口支持按 `request_id`、actor、action、subject、IP、endpoint 和时间范围做关联查询。
+- `request_id` 必须在同一个 HTTP 请求内稳定传播；审计日志、错误日志和系统日志只能复用请求入口解析出的同一个 `request_id`，不得各自重新生成不同 ID。
 
 预算：
 
@@ -436,6 +447,7 @@ AI 审核：
 - 每个任务有 Redis 分布式锁，避免并发。
 - 任务包括：
   - Redis 事件消费。
+  - IP geo lookup 队列解析和 canonical store 刷新。
   - 聚合统计。
   - Parquet 归档。
   - DuckDB 冷数据查询。
