@@ -109,7 +109,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - 计费参数。
   - Cloudflare Turnstile。
   - OpenAI-compatible AI 审核配置。
-  - IP geo provider registry/中间层策略，当前后端配置键为 `serving.geo_provider`；包含 `enabled`、`include_builtins`、`providers[]`、`batch_size`、`max_attempts`、`retry_backoff_seconds`、`cache_ttl_seconds` 和 `queue_source`。provider 使用稳定 `id`、HTTPS `endpoint_template`、`fields` 字段映射、`regions`、`weight`、`timeout_seconds`、可选 `api_key_env_var` 和 `headers`；provider API key 等敏感值只通过部署 secret 引用。
+  - IP geo provider registry/中间层策略，当前后端配置键为 `serving.geo_provider`；包含 `enabled`、`include_builtins`、`providers[]`、`batch_size`、`max_attempts`、`retry_backoff_seconds`、`cache_ttl_seconds`、`queue_source` 和 `default_country_code`。provider 使用稳定 `id`、HTTPS `endpoint_template`、`fields` 字段映射、`regions`、`weight`、`timeout_seconds`、可选 `api_key_env_var` 和 `headers`；provider API key 等敏感值只通过部署 secret 引用。
   - 通知 Webhook。
   - 功能开关。
 - 配置版本化、可回滚、全量审计。
@@ -224,7 +224,7 @@ Fabric 投放方式：
 
 - 地域、设备、时段、站点、广告位。
 - 地域识别使用 IP geo 中间层，不由投放请求同步调用外部 HTTP provider。
-- 业务配置维护 `serving.geo_provider` 作为异步 IP geo provider registry：每个 provider 有稳定 `id`、HTTPS `endpoint_template`、`fields` 字段映射、`regions`、`weight`、`timeout_seconds`、可选 `api_key_env_var` 和 `headers`；provider API key 等敏感值只放部署 secret。
+- 业务配置维护 `serving.geo_provider` 作为异步 IP geo provider registry：registry 支持 `default_country_code` 作为 provider 数据缺失时的默认国家码；每个 provider 有稳定 `id`、HTTPS `endpoint_template`、`fields` 字段映射、`regions`、`weight`、`timeout_seconds`、可选 `api_key_env_var` 和 `headers`；provider API key 等敏感值只放部署 secret。
 - 默认内置免费 provider 用于无密钥启动和本地/staging 验证，生产可通过 `include_builtins`、`providers[]`、`regions`/`weight` 和字段映射调整解析策略，不改投放代码。
 - serve/track/click/risk 请求从 canonical geo store 读取 `canonical_geo_code`，例如 `CN-SH`；未命中或过期时只写入 IP geo lookup queue，由受保护 Cron job `ip-geo-resolve` 批量解析。
 - canonical geo store 保存 IP 哈希、规范国家/省市字段、经纬度、时区、provider_id、resolved_at、raw_payload_hash 和 redacted `raw_payload_summary`。

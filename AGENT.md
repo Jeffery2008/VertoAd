@@ -43,6 +43,9 @@ Current backend runtime target: PHP 8.4.22.
 - Background work: protected Cron API called externally by GET with fixed key
   plus IP allowlist. Do not assume system cron, Windows Task Scheduler, systemd,
   or always-on workers.
+- IP geo is a backend middleware plus async queue and canonical geo store. Ad
+  serving, track, click, and risk paths must not synchronously call external IP
+  geo providers.
 
 ## Product Rules
 
@@ -74,6 +77,22 @@ Current backend runtime target: PHP 8.4.22.
   frequency cap, historical CTR, quality score, and risk score.
 - Ad serving cache lives in Redis and must be invalidated when review, budget,
   targeting, or configuration changes.
+- Geo targeting reads `canonical_geo_code` from the canonical IP geo store.
+  Missing or stale geo queues an async lookup for the protected `ip-geo-resolve`
+  Cron job; unknown geo must not block serving and may only exclude candidates
+  that require an explicit geo match.
+- The `serving.geo_provider` business config is the async provider registry:
+  `enabled`, `include_builtins`, `providers[]`, `batch_size`, `max_attempts`,
+  `retry_backoff_seconds`, `cache_ttl_seconds`, `queue_source`, and
+  `default_country_code`. Provider entries use stable `id`, HTTPS
+  `endpoint_template`, `fields` mappings, `regions`, `weight`,
+  `timeout_seconds`, optional `api_key_env_var`, and optional `headers`.
+  Provider secrets must be referenced through deployment secrets, never stored
+  as config values.
+- Built-in free IP geo providers are allowed for local/staging and no-key
+  startup. Production selection must be controlled through
+  `include_builtins`, provider region/weight/failover policy, and field
+  mappings rather than ad-serving code changes.
 - Landing page clicks must go through platform redirect tracking.
 - Do not allow advertiser-uploaded arbitrary HTML or JavaScript.
 - Supported creative types: image, text, Fabric structured creative, and
@@ -117,6 +136,19 @@ Current backend runtime target: PHP 8.4.22.
 - Sensitive operations require audit logs.
 - PHP/API runtime errors must be captured into the database and shown in an
   operations dashboard.
+- Operations APIs must support request-correlation drilldown across audit logs,
+  PHP/API errors, system logs, webhook deliveries, serve/track/click events,
+  risk decisions, and IP geo lookup tasks. Filters include `request_id`, actor,
+  action, subject, IP, endpoint, and time range, with timeline-ready entries for
+  the admin logs page.
+- `request_id` is the primary correlation key. Within one HTTP request, audit
+  logs, error logs, system logs, webhook records, serving/tracking/click
+  records, risk decisions, and IP geo lookup tasks must reuse the request entry
+  ID instead of generating independent IDs.
+- Admin real-time IP geo lookup is an authenticated and audited operations
+  endpoint for log/support diagnostics only. It accepts only `ip_address`; the
+  backend `serving.geo_provider` policy controls provider selection and
+  canonical store persistence, and ad delivery must not depend on this endpoint.
 - Full raw error context is visible only to super admins.
 - Business configuration is managed in the admin UI, versioned, auditable, and
   rollback-capable. `.env` is only for base infrastructure secrets such as DB
