@@ -146,6 +146,20 @@ Goal: let advertisers create safe creatives and campaigns that can be reviewed.
 
 Dependencies: Phase 2 auth/RBAC, Phase 3 budget primitives, object storage.
 
+Current status:
+- Creative template/design/version persistence and API contract are implemented
+  for the Fabric designer slice. The backend owns platform and organization
+  templates, organization-owned designs, append-only design versions,
+  permission checks, request IDs, audit events, OpenAPI schemas, and contract
+  tests.
+- The frontend designer consumes the typed creative API, loads platform plus
+  organization templates, applies Fabric JSON through the adapter, saves either
+  an initial design or a new backend version, renders backend history apart
+  from local autosaves, and keeps the workflow fully localized.
+- Remaining Phase 4 work still includes the broader creative library,
+  campaign CRUD completion, AI/human review queue expansion, video validation,
+  and end-to-end campaign launch coverage.
+
 Frontend deliverables:
 - Creative library for image, text, Fabric structured creative, and restricted
   video.

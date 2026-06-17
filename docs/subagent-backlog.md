@@ -1275,3 +1275,78 @@ Global rules for all workers:
 - Remaining work:
   - No known Task 42 browser-gate gap remains; keep adding route-specific real
     browser checks as new goal slices land.
+
+## Task 43: Creative Template And Design Version Slice
+
+- Status: completed in PM thread for the backend contract, frontend API client,
+  and Creative Designer template/version workflow.
+- Coordination notes:
+  - PM reread `goal.md` and the Creative Template/Design Version design/plan
+    before implementation and again before verification.
+  - Russell was used for the first frontend RED test pass, then paused and its
+    context was read before integration; it did not modify production code or
+    commit.
+  - Dirac and Popper returned read-only backend/frontend gap audits. Their
+    contexts were read before PM integration and they were not judged from
+    diff-only signals.
+  - Copernicus was dispatched as a read-only final review sidecar for contract,
+    permission, i18n, and test-risk review.
+- Implemented:
+  - Added `creative_templates`, `creative_designs`, and
+    `creative_design_versions` persistence with platform/organization template
+    scoping, organization-owned designs, and append-only design versions.
+  - Added creative domain records, repositories, `CreativeDesignService`,
+    route actions, DI bindings, route registrations, and
+    `CreativeTemplateWritePermissionMiddleware`.
+  - Added permission inventory and seed entries for
+    `creative.template.read.own`, `creative.template.write.own`,
+    `creative.template.manage.platform`, `creative.design.read.own`, and
+    `creative.design.write.own`.
+  - Added OpenAPI 3.1 paths and schemas for listing/creating templates,
+    creating designs, listing versions, and appending versions. OpenAPI contract
+    tests cover operation IDs, schemas, security, permissions, path/query
+    parameters, and implemented route coverage.
+  - Hardened organization scoping: create-design and create-version reject
+    request/context mismatches, cross-organization version access returns
+    `404 not_found`, and platform template creation relies on permission
+    middleware rather than a hard-coded super-admin gate.
+  - Made combined template listing stable with platform templates first and
+    organization templates afterward, then same-scope newest-first ordering.
+  - Added `frontend/src/api/creative.ts` with typed request/response validators,
+    nullable field handling, envelope error handling, and OpenAPI sampling.
+  - Updated `CreativeDesignerPanel` with `Layers / Templates / Versions` tabs,
+    template loading/application through the Fabric adapter, design creation,
+    version append, backend history rendering, local autosave separation, and
+    localized missing-session/missing-organization guards.
+  - Extended `zh-CN` and `en-US` dictionaries and tests for the new Creative
+    Designer strings.
+- Verification completed before this backlog update:
+  - `cd backend && vendor\bin\phpunit tests\Creative tests\Contract\CreativeOpenApiContractTest.php tests\PermissionInventoryTest.php tests\AppContainerTest.php`
+    -> 55 tests, 509 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Creative\DatabaseCreativeRepositoryTest.php`
+    -> 2 tests, 16 assertions, passing after the template ordering contract was
+    tightened.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=97`.
+  - `cd frontend && pnpm test -- src\components\creative\CreativeDesignerPanel.test.tsx src\i18n\i18n.test.tsx`
+    -> 2 test files / 32 tests, passing.
+  - `cd frontend && pnpm test -- src\api\creative.test.ts src\api\openapi-contract.test.ts`
+    -> 2 test files / 15 tests, passing.
+  - `cd frontend && pnpm typecheck` -> passed.
+  - `cd backend && composer test:coverage` -> 1254 tests, 9322 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd backend && composer test` -> 1254 tests, 9322 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=97`.
+  - `cd frontend && pnpm typecheck` -> passed.
+  - `cd frontend && pnpm build` -> SDK build, TypeScript build, and Vite
+    production build passed; Vite reported only the existing chunk-size
+    warning.
+  - `cd frontend && pnpm test:coverage` -> 56 test files / 840 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm test:visual:browser` -> production preview Chromium
+    workflow checks passed for admin, publisher, advertiser, auth, operations,
+    and desktop/mobile/touch Creative Designer flows.
+- Remaining work:
+  - Continue broader Phase 4 campaign launch/review/video coverage after this
+    foundational Creative Designer persistence flow.

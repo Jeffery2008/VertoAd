@@ -164,6 +164,18 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
 - 支持设计版本历史。
 - 支持平台模板和组织模板。
 
+当前已实现的 Creative Template / Design Version 契约：
+
+- 后端持久化 `creative_templates`、`creative_designs`、`creative_design_versions`，其中平台模板 `organization_id = null`，组织模板带组织 ID，设计版本为 append-only，并用 `(design_id, version_number)` 保证版本号唯一。
+- 后端提供 `/api/v1/creative/templates`、`/api/v1/creative/designs`、`/api/v1/creative/designs/{design_id}/versions`，全部使用统一 `{ data, error, meta, request_id }` envelope，并纳入 OpenAPI 3.1 契约测试。
+- 模板权限分为 `creative.template.read.own`、`creative.template.write.own`、`creative.template.manage.platform`；设计权限分为 `creative.design.read.own`、`creative.design.write.own`。平台模板创建依赖平台模板管理权限，不再硬编码为仅超级管理员。
+- `scope=all` 模板列表稳定返回平台模板优先、组织模板随后，同类内部按更新时间倒排；跨组织设计/版本访问返回 `404 not_found`，避免泄露资源存在性。
+- 创建设计会在同一事务内写入设计和初始版本；追加版本会事务性递增 `current_version`，并写入 `creative.design.version_created` 审计事件。
+- 前端 `createCreativeApi` 是模板/设计/版本的 typed client，校验后端 envelope、nullable 字段和异常 payload；OpenAPI contract test 会采样这些端点，防止路径、query、字段漂移。
+- `CreativeDesignerPanel` 接入模板与版本工作流：右侧为 `Layers / Templates / Versions` tabs；模板列表展示平台/组织 badge、尺寸和 tags；应用模板调用 Fabric adapter `loadFromJson()` 并从 Fabric JSON 重建图层；保存版本在有会话和组织范围时调用后端，无会话/组织时显示本地化 guard，不发请求。
+- 后端版本历史和本地自动保存历史在 UI 中分区展示。后端版本按版本号倒排并按 `version_id` 去重；本地自动保存使用独立 `local vN` 标签，避免和后端 `vN` 混淆。
+- 所有新增 Creative Designer 可见字符串必须同时存在于 `zh-CN` 与 `en-US` 字典，并由 i18n parity/component tests 覆盖。
+
 素材类型：
 
 - 图片广告。
