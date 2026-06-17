@@ -1350,3 +1350,58 @@ Global rules for all workers:
 - Remaining work:
   - Continue broader Phase 4 campaign launch/review/video coverage after this
     foundational Creative Designer persistence flow.
+
+## Task 44: Serving Click Frequency Cap Hardening
+
+- Status: completed in PM thread for backend serving candidate hydration,
+  in-memory/Redis frequency stores, serve-time policy enforcement, and valid
+  click counter recording.
+- Coordination notes:
+  - PM reread `goal.md` before this slice, with focus on the required
+    campaign + slot + `viewer_id` hourly/daily impression and click frequency
+    caps.
+  - Pasteur was dispatched as a backend read-only audit sidecar but returned a
+    model-capacity error before producing findings; it was closed without
+    judging progress from diffs.
+  - Herschel returned the backend serving frequency-cap gap audit and confirmed
+    that click cap fields, separate click counters, and click-flow recording
+    were missing. The PM thread read that context before implementation.
+  - Bacon was dispatched as a scoped backend worker for production code only.
+    PM reviewed the resulting diff and reran verification independently before
+    documenting completion.
+  - Raman returned a frontend read-only audit showing that the next high-value
+    frontend gap is campaign launch/review/video creative closure; no frontend
+    files were modified in this task.
+- Implemented:
+  - Added `hourlyClickCap` and `dailyClickCap` to serving candidates.
+  - Hydrated `hourly_click_cap` and `daily_click_cap` from
+    `campaign_serving_frequency_caps` in `DatabaseAdCandidateRepository`.
+  - Extended the serving frequency-cap store contract with click counting and
+    valid-click recording.
+  - Isolated serve/impression and click counters in both memory and Redis
+    frequency-cap stores so one event type cannot consume the other type's
+    limit.
+  - Updated `DefaultAdSelectionPolicy` to check hourly/daily impression caps
+    and hourly/daily click caps during candidate selection.
+  - Updated `AdServingService::recordClick()` to record click frequency usage
+    only after a click is accepted; missing impressions, repeat clicks,
+    duplicate replays, unsafe landing URLs, and wrong viewer/decision outcomes
+    do not increment click caps.
+  - Updated `goal.md` with the current serving frequency-cap contract and the
+    decision that click caps affect subsequent serve selection rather than
+    introducing a new click redirect response shape.
+- Verification completed:
+  - `cd backend && vendor\bin\phpunit tests\Serving\AdServingServiceTest.php tests\Serving\RedisServingFrequencyCapStoreTest.php tests\Serving\ServingRepositoryTest.php`
+    -> 44 tests, 232 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Contract\OpenApiResponseSmokeTest.php --filter Click`
+    -> 1 test, 10 assertions, passing.
+  - `cd backend && composer test:coverage` -> 1257 tests, 9347 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd backend && composer test` -> 1257 tests, 9347 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=97`.
+- Remaining work:
+  - Continue Phase 4 campaign launch/review/video creative closure on the
+    frontend, using Raman's audit as starting context.
+  - Add load/concurrency validation for serve/track/click frequency-cap Redis
+    behavior when the broader performance test phase begins.

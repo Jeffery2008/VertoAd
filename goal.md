@@ -271,6 +271,14 @@ Fabric 投放方式：
 
 - 按活动 + 广告位 + viewer_id 做小时/天展示和点击频控。
 
+当前已实现的 Serving Frequency Cap 契约：
+
+- `campaign_serving_frequency_caps` 同时保存小时/天展示 cap 和小时/天点击 cap；`DatabaseAdCandidateRepository` 会把 `hourly_impression_cap`、`daily_impression_cap`、`hourly_click_cap`、`daily_click_cap` 水位一起注入投放候选。
+- 频控 Redis key 以事件类型隔离，展示/serve 计数和点击计数不会互相污染；内存实现和 Redis 实现都按活动 + 广告位 + viewer_id + 小时/天窗口计数。
+- 投放选择时同时检查展示 cap 和点击 cap；达到任一小时/天 cap 的候选会被跳过，所有候选都被频控拦截时返回 `frequency_cap_exceeded` no-fill。
+- 有效点击通过 `AdServingService::recordClick()` 记录后才写入点击频控；缺少有效展示、重复点击窗口、unsafe landing、错误 viewer/decision 和重复事件 replay 不会增加点击频控计数。
+- 点击 cap 的效果体现在后续 serve 选择中；click redirect 当次仍只沿用现有点击有效性校验和 302/422 契约，不引入新的同步第三方请求或额外 OpenAPI 响应形态。
+
 落地页：
 
 - 审核落地页协议、域名、黑名单、重定向和 AI 风险。
