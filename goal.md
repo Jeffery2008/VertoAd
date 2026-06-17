@@ -427,7 +427,8 @@ AI 审核：
 - 使用官方兼容格式 SDK/API。
 - 审核输入包含素材快照、视频快照、Fabric 文本、广告文案、落地页 URL 和抓取摘要。
 - 输出风险标签、风险分、建议、理由。
-- 状态机：draft -> ai_reviewing -> needs_human/approved/rejected -> active/paused。
+- 状态机按职责分离：Campaign 投放状态只保存 `draft`、`active`、`paused`、`archived`；Review 审核状态保存 `draft/pending_ai/ai_reviewing/needs_human/approved/rejected` 和人工 `final_decision`。
+- 前端和 OpenAPI 契约不得把 `ai_reviewing`、`needs_human`、`approved`、`rejected` 写入 Campaign status；广告主提交审核先保存 Campaign draft，再调用 Review API，人工通过后再由广告主显式 PATCH Campaign `active`，活动投放中可 PATCH `paused`。
 - AI 预审，人工终审。
 
 机器学习风控：

@@ -1405,3 +1405,67 @@ Global rules for all workers:
     frontend, using Raman's audit as starting context.
   - Add load/concurrency validation for serve/track/click frequency-cap Redis
     behavior when the broader performance test phase begins.
+
+## Task 45: Campaign Review Launch Frontend Closure
+
+- Status: completed in PM thread for advertiser campaign submit, review
+  refresh, manual activation, pause, i18n, and visual smoke coverage.
+- Coordination notes:
+  - PM reread `goal.md` before this slice and corrected the lifecycle contract:
+    Campaign serving status is `draft | active | paused | archived`; creative
+    review status and `final_decision` belong to the Review API.
+  - Feynman returned a read-only frontend gap audit showing the existing panel
+    stopped at `ai_reviewing` and did not call `createReviewsApi()`.
+  - McClintock updated `frontend/src/api/campaigns.ts` so the typed Campaign
+    client rejects review-only status drift; PM independently reran the
+    campaigns API test.
+  - Maxwell implemented the campaign panel review lifecycle and test coverage;
+    PM reviewed the diff and removed temporary dictionary-key fallbacks after
+    completing the i18n dictionary branch.
+  - Pascal updated `frontend/scripts/visual-browser-smoke.ts` so visual mocks
+    use Review API state rather than review-only Campaign statuses. PM fixed
+    the remaining script-local Fabric JSON typing issue and reran the visual
+    browser smoke independently.
+  - Tesla was dispatched as a final read-only reviewer but failed with an
+    external `INSUFFICIENT_BALANCE` 403 before producing findings; PM did not
+    treat that as a completed review result and continued with direct diff and
+    verification.
+- Implemented:
+  - `CampaignStatus` now only accepts `draft`, `active`, `paused`, and
+    `archived`; API tests reject `ai_reviewing`, `needs_human`, `approved`, and
+    `rejected` in campaign payloads.
+  - `CampaignReadinessPanel` saves/updates campaign drafts, starts AI review
+    through `reviews.startAiReview()`, refreshes status through
+    `reviews.getReviewStatus()`, enables activation only for approved reviews,
+    supports pause for active campaigns, clears stale review state when draft
+    inputs change, and keeps new labels/buttons/statuses localized.
+  - `zh-CN` and `en-US` dictionaries now contain campaign serving statuses,
+    review stages, review refresh states, activation states, and refresh /
+    activate / pause labels.
+  - `frontend/scripts/visual-browser-smoke.ts` now mocks
+    `POST /api/v1/reviews/assets/{asset_id}/ai-review`,
+    `GET /api/v1/reviews/{review_id}`, active campaign PATCH, and paused
+    campaign PATCH without returning review-only campaign statuses.
+  - Campaign panel tests cover approved, rejected, pending review, refresh
+    failure, activation failure, pause failure, and stale-review invalidation;
+    redundant unreachable branch logic was removed from the component instead
+    of bypassing coverage.
+  - `goal.md` now records the Campaign-vs-Review status separation to prevent
+    future contract drift.
+- Verification completed:
+  - `cd frontend && pnpm test -- src/components/campaign/CampaignReadinessPanel.test.tsx src/i18n/i18n.test.tsx`
+    -> 2 test files / 29 tests, passing.
+  - `cd frontend && pnpm test -- src/api/campaigns.test.ts src/api/reviews.test.ts`
+    -> 2 test files / 36 tests, passing.
+  - `cd frontend && pnpm typecheck` -> passed.
+  - `cd frontend && pnpm test:coverage` -> 56 test files / 855 tests,
+    statements/branches/functions/lines all 100%.
+  - `cd frontend && pnpm test:visual:browser` -> SDK build, TypeScript build,
+    Vite production build, and Chromium desktop/mobile/touch visual workflows
+    passed for admin, publisher, advertiser, auth, operations, advertiser
+    campaign review launch, and Creative Designer flows. Vite reported only
+    the existing chunk-size warning.
+- Remaining work:
+  - Continue broader goal slices beyond this frontend campaign closure,
+    including deeper backend campaign review/activation integration and future
+    video creative acceptance coverage.
