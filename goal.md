@@ -44,6 +44,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - Phinx 管理数据库迁移。
   - Composer 提交 `composer.lock`，服务器用 `composer install --no-dev`。
   - IP geo 不在投放请求链路同步调用第三方服务；后端提供异步 provider registry、中间层队列、Cron 解析任务和 canonical geo store。
+  - IP geo canonical store 和 lookup queue 默认持久化到 MySQL；Redis 不再是 IP geo 队列唯一依赖，只在显式 `IP_GEO_REPOSITORY=redis` 时作为可选适配器使用。
   - IP geo provider registry 必须支持默认免费 provider、provider 权重/故障切换、字段转换 mapping、默认国家码和 provider 级超时；provider API key 等敏感值只通过部署 secret 引用。
 - **数据库与缓存**
   - MySQL 8。
@@ -248,6 +249,8 @@ Fabric 投放方式：
 - 默认内置免费 provider 用于无密钥启动和本地/staging 验证，生产可通过 `include_builtins`、`providers[]`、`regions`/`weight` 和字段映射调整解析策略，不改投放代码。
 - serve/track/click/risk 请求从 canonical geo store 读取 `canonical_geo_code`，例如 `CN-SH`；未命中或过期时只写入 IP geo lookup queue，由受保护 Cron job `ip-geo-resolve` 批量解析。
 - canonical geo store 保存 IP 哈希、规范国家/省市字段、经纬度、时区、provider_id、resolved_at、raw_payload_hash 和 redacted `raw_payload_summary`。
+- 当前后端已实现 MySQL 持久化 `ip_geo_records`、`ip_geo_lookup_tasks`、`ip_geo_lookup_request_ids`：`ip_geo_records` 保存 canonical geo、`canonical_geo_code`、provider 和 redacted raw payload 摘要；lookup tasks 保存 pending/processing/failed/dead/resolved 状态、重试退避、租约过期回收、`request_id` 和 request ID 关联索引。
+- `IP_GEO_REPOSITORY` 支持 `database`、`redis`、`memory`；生产默认 `database`，local/testing 未显式配置时可内存回退以保持测试确定性。`serving.geo_provider.cache_ttl_seconds` 同时作为 DB canonical record freshness window 和 Redis record TTL。
 - 首次投放允许 unknown geo：没有 `canonical_geo_code` 时不能因为 geo 未解析而阻塞响应；只能跳过需要明确地域命中的候选，仍可投放无地域限制或其他条件满足的广告。
 - 管理员日志页面提供实时 IP geo 查询接口，用于排查，不作为投放路径依赖；接口只接收 `ip_address`，查询必须鉴权、审计，provider 选择和 canonical store 写入由后端策略决定。
 - PHP/API 错误、审计、系统日志、webhook delivery、serve/track/click 事件、risk 判定和 IP geo lookup 任务都保留 `request_id`，运维接口支持按 `request_id`、actor、action、subject、IP、endpoint 和时间范围做关联查询。

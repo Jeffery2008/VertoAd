@@ -66,6 +66,8 @@ a fixed key and IP allowlist.
 Redis is required outside `local`/`testing` for serving event buffering, app
 rate limits, and Cron locks. `prod`/`staging` must fail fast when
 `REDIS_PASSWORD` is missing instead of falling back to in-memory stores.
+IP geo uses the MySQL durable queue and canonical store by default; Redis is
+only used for IP geo when `IP_GEO_REPOSITORY=redis` is explicitly configured.
 
 Required runtime variables:
 
@@ -91,6 +93,31 @@ Security note: the current architecture allows public Redis with password-only
 protection, which is high risk. Use a 32+ character random password, disable
 dangerous commands where the provider allows it, monitor failed auth/connect
 attempts, and prefer IP allowlisting or TLS when available.
+
+### IP Geo Store
+
+Production and staging should keep the default durable adapter:
+
+```text
+IP_GEO_REPOSITORY=database
+IP_GEO_VISIBILITY_TIMEOUT_SECONDS=300
+```
+
+The `ip-geo-resolve` Cron job leases rows from `ip_geo_lookup_tasks`, resolves
+them through the active `serving.geo_provider` registry, and writes canonical
+records to `ip_geo_records`. `ip_geo_lookup_request_ids` indexes every request
+ID associated with a lookup so operations request-correlation queries can find
+serving, tracking, click, risk, and admin lookup activity by the same
+`request_id`.
+
+`serving.geo_provider.cache_ttl_seconds` is the canonical record freshness
+window for the database adapter. Expired or missing records are queued for
+asynchronous refresh; serve/track/click/risk requests continue with unknown geo
+instead of waiting for a provider.
+
+`IP_GEO_REPOSITORY=memory` is only for local/testing. `IP_GEO_REPOSITORY=redis`
+is retained as an explicit optional adapter for experiments, but the production
+baseline is MySQL persistence.
 
 ### S3-compatible Object Storage / Cloudflare R2
 

@@ -1522,3 +1522,47 @@ Global rules for all workers:
 - Remaining work:
   - Continue unresolved larger log-correlation gaps, especially durable system
     logs and first-class risk decision logs, in a separate slice.
+
+## Task 47: Durable IP Geo Canonical Store
+
+- Status: completed in PM thread for MySQL-backed IP geo canonical records,
+  lookup queue persistence, request-id indexing, and AppFactory adapter
+  selection.
+- Coordination notes:
+  - PM reread `goal.md` before this slice, with focus on asynchronous IP geo,
+    canonical geo store, request correlation, and Cron resolution.
+  - Kierkegaard was used as a read-only sidecar for DB repository integration
+    points. Its context was explicitly read before implementation and then the
+    agent was closed.
+  - The PM thread implemented the repository, migration, factory wiring, and
+    docs directly with TDD because the queue, canonical store, Cron lease
+    semantics, and operations correlation all share the same persistence
+    contract.
+- Implemented:
+  - Added `DatabaseIpGeoRepository` implementing `IpGeoRepositoryInterface` with
+    durable `findResolved`, `ensureQueued`, `searchLookups`, `leasePending`,
+    `markResolved`, and `markFailed` behavior.
+  - Added MySQL migration for `ip_geo_records`, `ip_geo_lookup_tasks`, and
+    `ip_geo_lookup_request_ids`.
+  - Added canonical record freshness through
+    `serving.geo_provider.cache_ttl_seconds`; expired or missing records are
+    queued for async refresh and never block serving.
+  - Added processing leases with visibility-timeout recovery so stalled
+    `ip-geo-resolve` Cron attempts are re-queued.
+  - Indexed all lookup request IDs in a separate association table so operations
+    request-correlation queries can match either the primary `request_id` or
+    any merged request ID.
+  - Updated AppFactory so production defaults to the database adapter, explicit
+    `IP_GEO_REPOSITORY=redis` retains the Redis adapter, and local/testing can
+    use memory fallback when no adapter is configured.
+  - Updated `goal.md`, architecture/deployment docs, and OpenAPI descriptions
+    to state that the canonical IP geo store is MySQL-backed by default.
+- Verification completed before this backlog update:
+  - `cd backend && vendor\bin\phpunit tests\Serving\DatabaseIpGeoRepositoryTest.php tests\Serving\IpGeoSchemaMigrationTest.php`
+    -> 7 tests, 55 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\AppFactoryIpGeoTest.php`
+    -> 9 tests, 20 assertions, passing.
+- Remaining work:
+  - Add durable system-log and first-class risk-decision persistence so the
+    operations request-correlation surface can include those log families from
+    MySQL instead of in-memory/test doubles.
