@@ -1469,3 +1469,56 @@ Global rules for all workers:
   - Continue broader goal slices beyond this frontend campaign closure,
     including deeper backend campaign review/activation integration and future
     video creative acceptance coverage.
+
+## Task 46: Backend Contract Hardening And Video Telemetry
+
+- Status: completed in backend commit `3dfdfde` for campaign status guardrails,
+  video playback telemetry, IP geo provider policy hardening, and request-id
+  correlation follow-ups.
+- Coordination notes:
+  - PM reread `goal.md` before this slice and focused on three active
+    contracts: Campaign status separation, async IP geo middleware, and
+    serving video playback telemetry.
+  - Cicero returned a read-only Campaign/Review status audit. Lorentz was
+    dispatched as a backend worker and completed the database CHECK,
+    review-only status rejection tests, and Campaign OpenAPI enum test.
+  - Curie returned a request-id/log correlation audit. McClintock was
+    dispatched for the independent AuditLogService request-id precedence and
+    audit OpenAPI parameter gap.
+  - Carver returned an IP geo async middleware audit. Banach was dispatched for
+    IP geo policy/TTL/header-secret/OpenAPI alignment without touching serving
+    video telemetry.
+  - The PM thread implemented serving video playback telemetry directly with
+    TDD because it touches the shared serving event path and needed tight
+    integration across HTTP, repositories, billing, Cron, and OpenAPI.
+- Implemented in PM thread:
+  - Added non-billable video playback event handling to `/api/v1/ads/track`
+    through `event_type`, with default `impression` behavior preserved.
+  - Added `AdServingService::trackVideoEvent()` with supported events
+    `video_start`, `video_25`, `video_50`, `video_75`, `video_complete`,
+    `video_mute`, and `video_pause`.
+  - Extended in-memory, Redis, and database serving event repositories with
+    `recordVideoEvent()`, storing cost `0`, null viewability fields, and the
+    same request correlation fields as impression/click events.
+  - Updated billing so non-`impression`/`click` serving events are skipped with
+    `non_billable_event`; Cron persists and acknowledges video telemetry
+    without debiting advertisers or crediting publishers.
+  - Updated OpenAPI `AdTrackRequest` with explicit impression/video `oneOf`
+    branches and added a Serving contract test for the event enum and required
+    viewability behavior.
+- Final verification:
+  - `cd backend && vendor\bin\phpunit tests\Serving\ServingRouteIntegrationTest.php tests\Serving\AdServingServiceTest.php tests\Serving\ServingRepositoryTest.php tests\Serving\DatabaseServingPersistenceRepositoryTest.php tests\Serving\RedisAdEventRepositoryTest.php`
+    -> 89 tests, 555 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Billing\AdEventBillingTest.php tests\Cron\EventConsumptionJobTest.php`
+    -> 30 tests, 194 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Campaigns tests\Contract\CampaignOpenApiContractTest.php tests\Contract\ServingOpenApiContractTest.php`
+    -> 22 tests, 154 assertions, passing.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=97`.
+  - `cd backend && composer test` -> 1274 tests, 9476 assertions, passing.
+  - `cd backend && composer test:coverage` -> 1274 tests, 9476 assertions,
+    coverage gate passed at 100.00% classes, 100.00% methods, and 100.00%
+    lines.
+- Remaining work:
+  - Continue unresolved larger log-correlation gaps, especially durable system
+    logs and first-class risk decision logs, in a separate slice.

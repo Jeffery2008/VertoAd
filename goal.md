@@ -198,6 +198,14 @@ Fabric 投放方式：
 - 统计开始、25%、50%、75%、完成、静音、暂停、点击。
 - 计费仍只按 CPM/CPC。
 
+当前已实现的视频播放 telemetry 契约：
+
+- `/api/v1/ads/track` 支持默认 `event_type=impression` 的有效展示上报，也支持非计费视频播放事件 `video_start`、`video_25`、`video_50`、`video_75`、`video_complete`、`video_mute` 和 `video_pause`。
+- Impression 上报仍必须包含 `visible_ratio` 与 `visible_ms`，并满足可见比例/停留时间阈值；视频播放事件不要求 viewability 字段。
+- 视频播放事件按 `event_type + event_id` 幂等去重，保留 `request_id`、IP、UA、geo、广告/活动/站点/广告位上下文，进入 Redis/MySQL/raw_events/Cron/归档链路。
+- 视频播放事件 `cost_points = 0`，`AdEventBillingService` 对所有非 `impression`/`click` serving event 返回 `non_billable_event`，Cron 消费后只标记 skipped，不扣广告主点数、不给站长入账。
+- OpenAPI `AdTrackRequest` 已声明 `event_type` 枚举和视频事件契约；视频点击仍走平台 click redirect，并按 CPC 有效点击规则计费。
+
 文件校验：
 
 - 校验扩展名、MIME、文件魔数、大小、尺寸、视频时长。
@@ -430,6 +438,7 @@ AI 审核：
 - 状态机按职责分离：Campaign 投放状态只保存 `draft`、`active`、`paused`、`archived`；Review 审核状态保存 `draft/pending_ai/ai_reviewing/needs_human/approved/rejected` 和人工 `final_decision`。
 - 前端和 OpenAPI 契约不得把 `ai_reviewing`、`needs_human`、`approved`、`rejected` 写入 Campaign status；广告主提交审核先保存 Campaign draft，再调用 Review API，人工通过后再由广告主显式 PATCH Campaign `active`，活动投放中可 PATCH `paused`。
 - AI 预审，人工终审。
+- 当前数据库和测试契约已在 Campaign API、OpenAPI 和 `campaigns.status` 数据层约束中钉住 Campaign status 只能为 `draft/active/paused/archived`，review-only 状态不能写入 Campaign。
 
 机器学习风控：
 
