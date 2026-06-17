@@ -1563,6 +1563,76 @@ Global rules for all workers:
   - `cd backend && vendor\bin\phpunit tests\AppFactoryIpGeoTest.php`
     -> 9 tests, 20 assertions, passing.
 - Remaining work:
-  - Add durable system-log and first-class risk-decision persistence so the
-    operations request-correlation surface can include those log families from
-    MySQL instead of in-memory/test doubles.
+  - Durable system-log and first-class risk-decision persistence are continued
+    in Task 48.
+
+## Task 48: Durable Operation Correlation Logs
+
+- Status: completed in PM thread for MySQL-backed system-log and risk-decision
+  correlation persistence.
+- Coordination notes:
+  - PM reread `goal.md` before this slice, with focus on request ID stability,
+    operations correlation search, serving risk decisions, and system/error log
+    propagation.
+  - Galileo handled the OpenAPI-only contract update as a delegated worker with
+    an exclusive docs/test scope. PM reviewed the diff and reran verification
+    independently before this backlog update.
+  - Gibbs was dispatched as a read-only final reviewer for the current diff and
+    no model override was specified; PM kept working on docs and verification
+    while the review ran.
+  - Gibbs reported three issues before commit: `OperationSystemLogEntry`
+    responses exposed an undocumented `raw_context` key, secondary system/risk
+    log writes could break the error/serving/click hot path, and repeat-click
+    risk logs used serve-time IP/UA rather than the click request context. PM
+    reproduced each issue with failing tests before fixing them.
+- Implemented:
+  - Added `operation_system_logs` and `operation_risk_decision_logs` migrations
+    plus domain records, repository interfaces, database repositories, and
+    in-memory repositories.
+  - Updated `OperationErrorCaptureService` to persist a durable system-log
+    snapshot when an error is captured, preserving the original `request_id`,
+    endpoint, method, source, IP, redacted context, and raw context.
+  - Updated `OperationRequestCorrelationService` to read system and risk
+    entries from durable repositories when present, with the previous derived
+    entries retained only as a fallback for legacy/in-memory construction.
+  - Updated `AdServingService` to append first-class risk-decision logs for
+    serve-time high-risk rejection and repeat-click invalidation.
+  - Hardened secondary log persistence as best-effort so system/risk log
+    repository failures do not change API error handling, serve no-fill
+    decisions, or repeat-click rejection behavior.
+  - Updated click handling so repeat-click risk decisions and click events can
+    use the current `ServingRequestContext` from `IpGeoMiddleware` while
+    retaining the existing `recordClick(..., requestId)` service API shape.
+  - Extended `ServingRequestContext`, `IpGeoMiddleware`, `ServeAction`, and
+    `ServeFrameAction` so serving decisions and follow-up risk records retain
+    endpoint and HTTP method metadata; `ClickAction` now forwards that context
+    into click recording.
+  - Wired database system/risk log repositories through `AppFactory` into error
+    capture, serving, and operations correlation services.
+  - Updated Operations OpenAPI schemas and contract tests so
+    `OperationSystemLogEntry` and `OperationRiskDecisionLogEntry` expose the
+    durable fields used by the admin correlation surface.
+- Verification completed before this backlog update:
+  - RED before fixes:
+    `cd backend && vendor\bin\phpunit tests\Operations\OperationRequestCorrelationServiceTest.php tests\Operations\OperationErrorCaptureServiceTest.php tests\Serving\AdServingServiceTest.php`
+    -> failed with the expected undocumented `raw_context`, secondary log
+    exception propagation, and click-context mismatch regressions.
+  - `cd backend && vendor\bin\phpunit tests\Operations\OperationRequestCorrelationServiceTest.php tests\Operations\OperationErrorCaptureServiceTest.php tests\Serving\AdServingServiceTest.php`
+    -> 63 tests, 303 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Contract\Operations\OperationsOpenApiContractTest.php tests\AppContainerTest.php tests\Serving\ServingRouteIntegrationTest.php`
+    -> 55 tests, 526 assertions, passing.
+  - `cd backend && vendor\bin\phpunit tests\Operations\OperationCorrelationLogRepositoryTest.php`
+    -> 5 tests, 53 assertions, passing.
+  - `cd backend && composer test` -> 1312 tests, 9744 assertions, passing.
+  - `cd backend && composer test:coverage` -> 1312 tests, 9747 assertions,
+    Classes/Methods/Lines all 100%.
+  - `cd backend && composer openapi:check` -> passed,
+    `documented_routes=97`.
+  - `git diff --check` from the parent repo -> passed.
+  - `git -C backend diff --check` -> passed with only CRLF working-copy
+    normalization warnings.
+- Remaining work:
+  - Build the admin frontend correlation timeline/filter UX on top of these
+    durable Operations API entries.
+  - Continue broader webhook-delivery and risk-feature log families as their
+    backend modules become first-class persisted surfaces.

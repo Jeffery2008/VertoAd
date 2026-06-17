@@ -254,6 +254,7 @@ Fabric 投放方式：
 - 首次投放允许 unknown geo：没有 `canonical_geo_code` 时不能因为 geo 未解析而阻塞响应；只能跳过需要明确地域命中的候选，仍可投放无地域限制或其他条件满足的广告。
 - 管理员日志页面提供实时 IP geo 查询接口，用于排查，不作为投放路径依赖；接口只接收 `ip_address`，查询必须鉴权、审计，provider 选择和 canonical store 写入由后端策略决定。
 - PHP/API 错误、审计、系统日志、webhook delivery、serve/track/click 事件、risk 判定和 IP geo lookup 任务都保留 `request_id`，运维接口支持按 `request_id`、actor、action、subject、IP、endpoint 和时间范围做关联查询。
+- 当前后端已实现 durable operation correlation logs：`operation_system_logs` 持久化 PHP/API 错误衍生的系统日志快照，`operation_risk_decision_logs` 持久化投放拒绝和无效点击等风控判定；Operations request-correlation API 可从 MySQL 返回 audit/error/system/serving/risk/IP geo 关联条目，并保留 legacy 派生回退以兼容内存测试场景。secondary system/risk log 写入为 best-effort，不能因为日志表或日志仓库短暂失败而改变错误捕获、广告投放或点击跳转主链路契约；click 风控日志使用当次 click 请求的 IP、UA、geo、endpoint 和 method，而不是复用 serve 时的上下文。
 - `request_id` 必须在同一个 HTTP 请求内稳定传播；审计日志、错误日志和系统日志只能复用请求入口解析出的同一个 `request_id`，不得各自重新生成不同 ID。
 
 预算：
