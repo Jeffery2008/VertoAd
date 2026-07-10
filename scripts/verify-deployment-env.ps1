@@ -404,6 +404,33 @@ function Invoke-DeploymentEnvValidation {
     }
 
     if ($EnvironmentName -ne "local") {
+        if ($entries.ContainsKey("REDIS_PASSWORD")) {
+            $redisPassword = $entries["REDIS_PASSWORD"].Trim().Trim('"').Trim("'")
+            if ($redisPassword.Length -lt 32) {
+                $issues.Add("REDIS_PASSWORD must contain at least 32 characters outside local") | Out-Null
+            }
+        }
+
+        if ($entries.ContainsKey("REDIS_DANGEROUS_COMMANDS_DISABLED")) {
+            $disabledCommands = @(
+                $entries["REDIS_DANGEROUS_COMMANDS_DISABLED"].Split(',') |
+                    ForEach-Object { $_.Trim().ToUpperInvariant() } |
+                    Where-Object { $_ }
+            )
+            foreach ($command in @("FLUSHALL", "FLUSHDB", "CONFIG")) {
+                if ($command -notin $disabledCommands) {
+                    $issues.Add("REDIS_DANGEROUS_COMMANDS_DISABLED must include $command outside local") | Out-Null
+                }
+            }
+        }
+
+        if ($entries.ContainsKey("REDIS_AUTH_FAILURE_ALERTING_CONFIGURED") -and
+            $entries["REDIS_AUTH_FAILURE_ALERTING_CONFIGURED"].Trim().ToLowerInvariant() -ne "true") {
+            $issues.Add("REDIS_AUTH_FAILURE_ALERTING_CONFIGURED must be true outside local") | Out-Null
+        }
+    }
+
+    if ($EnvironmentName -ne "local") {
         foreach ($key in Get-StrictEnvKeys) {
             if (-not $entries.ContainsKey($key)) {
                 continue
@@ -587,6 +614,30 @@ function Invoke-SelfTest {
     }
     if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $insecureBackupStaging) -eq 0) {
         throw "Self-test expected insecure BACKUP_S3_ENDPOINT to fail"
+    }
+
+    $shortRedisPasswordStaging = Join-Path $tempDir "short-redis-password-staging.env"
+    New-SelfTestEnvFile -FilePath $shortRedisPasswordStaging -Overrides @{
+        REDIS_PASSWORD = "short-redis-password"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $shortRedisPasswordStaging) -eq 0) {
+        throw "Self-test expected a short staging REDIS_PASSWORD to fail"
+    }
+
+    $unsafeRedisCommandsStaging = Join-Path $tempDir "unsafe-redis-commands-staging.env"
+    New-SelfTestEnvFile -FilePath $unsafeRedisCommandsStaging -Overrides @{
+        REDIS_DANGEROUS_COMMANDS_DISABLED = "FLUSHALL,FLUSHDB"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $unsafeRedisCommandsStaging) -eq 0) {
+        throw "Self-test expected missing Redis dangerous-command controls to fail"
+    }
+
+    $missingRedisAlertingStaging = Join-Path $tempDir "missing-redis-alerting-staging.env"
+    New-SelfTestEnvFile -FilePath $missingRedisAlertingStaging -Overrides @{
+        REDIS_AUTH_FAILURE_ALERTING_CONFIGURED = "false"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $missingRedisAlertingStaging) -eq 0) {
+        throw "Self-test expected disabled Redis auth-failure alerting to fail"
     }
 
     $invalidStaging = Join-Path $tempDir "bad-staging.env"

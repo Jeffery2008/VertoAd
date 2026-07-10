@@ -115,7 +115,12 @@ prefixes such as `vertoad:staging:` and `vertoad:prod:`.
 Security note: the current architecture allows public Redis with password-only
 protection, which is high risk. Use a 32+ character random password, disable
 dangerous commands where the provider allows it, monitor failed auth/connect
-attempts, and prefer IP allowlisting or TLS when available.
+attempts, and prefer IP allowlisting or TLS when available. The deployment env
+validator fails staging and production when the password is shorter than 32
+characters, `FLUSHALL`/`FLUSHDB`/`CONFIG` are absent from the declared disabled
+command inventory, or authentication-failure alerting is not declared enabled.
+The inventory is not proof of the provider's live ACL, so deployment acceptance
+must also run a non-destructive ACL dry-run against the hosted Redis service.
 
 ### IP Geo Store
 
