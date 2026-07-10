@@ -121,6 +121,15 @@ characters, `FLUSHALL`/`FLUSHDB`/`CONFIG` are absent from the declared disabled
 command inventory, or authentication-failure alerting is not declared enabled.
 The inventory is not proof of the provider's live ACL, so deployment acceptance
 must also run a non-destructive ACL dry-run against the hosted Redis service.
+Run the backend readiness command against the exact staging or production env
+file before enabling traffic; it performs an authenticated write/read/TTL
+round-trip, checks the Redis version and password policy, and uses `ACL DRYRUN`
+without executing dangerous commands:
+
+```powershell
+cd backend
+composer run redis:readiness -- --env-file=C:\vertoad\env\staging.env
+```
 
 ### IP Geo Store
 
