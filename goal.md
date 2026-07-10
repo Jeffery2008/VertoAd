@@ -50,6 +50,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - MySQL 8。
   - Redis 8.8.0 独立云应用，镜像 `index.docker.io/library/redis:8.8.0`，共享 IP 独立端口，仅强密码。
   - Redis 用于投放缓存、频控、限流、事件缓冲、任务锁。
+  - staging/prod 部署配置必须使用至少 32 字符的随机 Redis 密码，声明已禁用 `FLUSHALL`、`FLUSHDB`、`CONFIG` 并启用认证失败告警；发布前运行 `composer run redis:readiness -- --env-file=<path>`，以真实认证读写/TTL 回路、Redis 版本和非破坏性 `ACL DRYRUN` 结果作为验收证据，不能只信任环境变量库存声明。
 - **对象存储**
   - 使用 AWS S3 SDK 的 S3-compatible 抽象。
   - 初始配置指向 Cloudflare R2，后续可迁移其他 S3 兼容服务。
