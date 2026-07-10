@@ -119,13 +119,51 @@ function Test-ValueAllowedForEnv {
     return -not (Test-PlaceholderLike -Value $Value)
 }
 
+function Get-PublicBaseUrlIssue {
+    param(
+        [string] $Key,
+        [string] $Value,
+        [string] $EnvironmentName
+    )
+
+    $trimmed = $Value.Trim().Trim('"').Trim("'")
+    if ([string]::IsNullOrWhiteSpace($trimmed)) {
+        return "$Key must not be empty"
+    }
+
+    [Uri] $uri = $null
+    if (-not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref] $uri)) {
+        return "$Key must be an absolute HTTP(S) origin/base URL"
+    }
+
+    if ($uri.Scheme -notin @("http", "https") -or [string]::IsNullOrWhiteSpace($uri.Host)) {
+        return "$Key must be an absolute HTTP(S) origin/base URL"
+    }
+
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo) -or
+        -not [string]::IsNullOrEmpty($uri.Query) -or
+        -not [string]::IsNullOrEmpty($uri.Fragment)) {
+        return "$Key must not contain credentials, a query, or a fragment"
+    }
+
+    if ($EnvironmentName -ne "local" -and $uri.Scheme -ne "https") {
+        return "$Key must use HTTPS outside local"
+    }
+
+    if ($Key -eq "SDK_PUBLIC_BASE_URL" -and $uri.AbsolutePath -match '(?i)\.js/?$') {
+        return "SDK_PUBLIC_BASE_URL must not include a script filename"
+    }
+
+    return $null
+}
+
 function Get-RequiredEnvKeys {
     return @(
         "APP_ENV",
         "APP_URL",
         "API_URL",
-        "ADS_URL",
-        "SDK_URL",
+        "SDK_PUBLIC_BASE_URL",
+        "ADS_PUBLIC_BASE_URL",
         "ASSETS_URL",
         "DB_DRIVER",
         "DB_HOST",
@@ -202,6 +240,8 @@ function Get-LocalOnlyRequiredEnvKeys {
 function Get-StrictEnvKeys {
     return @(
         "APP_KEY",
+        "SDK_PUBLIC_BASE_URL",
+        "ADS_PUBLIC_BASE_URL",
         "DB_HOST",
         "DB_PORT",
         "DB_DATABASE",
@@ -265,6 +305,27 @@ function Invoke-DeploymentEnvValidation {
         $issues.Add("APP_ENV is '$($entries["APP_ENV"])', expected '$EnvironmentName'") | Out-Null
     }
 
+    $deprecatedPublicUrlKeys = [ordered]@{
+        SDK_URL = "SDK_PUBLIC_BASE_URL"
+        ADS_URL = "ADS_PUBLIC_BASE_URL"
+    }
+    foreach ($key in $deprecatedPublicUrlKeys.Keys) {
+        if ($entries.ContainsKey($key)) {
+            $issues.Add("deprecated $key; use $($deprecatedPublicUrlKeys[$key])") | Out-Null
+        }
+    }
+
+    foreach ($key in @("SDK_PUBLIC_BASE_URL", "ADS_PUBLIC_BASE_URL")) {
+        if (-not $entries.ContainsKey($key)) {
+            continue
+        }
+
+        $issue = Get-PublicBaseUrlIssue -Key $key -Value $entries[$key] -EnvironmentName $EnvironmentName
+        if ($null -ne $issue) {
+            $issues.Add($issue) | Out-Null
+        }
+    }
+
     if ($EnvironmentName -ne "local") {
         foreach ($key in Get-StrictEnvKeys) {
             if (-not $entries.ContainsKey($key)) {
@@ -293,15 +354,16 @@ function Invoke-DeploymentEnvValidation {
 function New-SelfTestEnvFile {
     param(
         [string] $FilePath,
-        [hashtable] $Overrides
+        [hashtable] $Overrides,
+        [string[]] $RemoveKeys = @()
     )
 
     $values = [ordered]@{
         APP_ENV = "staging"
         APP_URL = "https://staging-app.vertoad.internal"
         API_URL = "https://staging-api.vertoad.internal"
-        ADS_URL = "https://staging-ads.vertoad.internal"
-        SDK_URL = "https://staging-app.vertoad.internal/sdk/vertoad.js"
+        SDK_PUBLIC_BASE_URL = "https://staging-sdk.vertoad.internal"
+        ADS_PUBLIC_BASE_URL = "https://staging-ads.vertoad.internal"
         ASSETS_URL = "https://assets-staging.vertoad.internal"
         DB_DRIVER = "pdo_mysql"
         DB_HOST = "mysql-staging.internal"
@@ -369,6 +431,10 @@ function New-SelfTestEnvFile {
         $values[$key] = $Overrides[$key]
     }
 
+    foreach ($key in $RemoveKeys) {
+        $values.Remove($key) | Out-Null
+    }
+
     $lines = foreach ($key in $values.Keys) {
         "$key=$($values[$key])"
     }
@@ -385,8 +451,8 @@ function Invoke-SelfTest {
         APP_ENV = "local"
         APP_URL = "http://localhost:5173"
         API_URL = "http://localhost:8080"
-        ADS_URL = "http://localhost:8080"
-        SDK_URL = "http://localhost:5173/sdk/vertoad.js"
+        SDK_PUBLIC_BASE_URL = "http://localhost:5173"
+        ADS_PUBLIC_BASE_URL = "http://localhost:8080"
         ASSETS_URL = "http://localhost:8080/assets"
         DB_HOST = "127.0.0.1"
         DB_DATABASE = "vertoad"
@@ -421,6 +487,45 @@ function Invoke-SelfTest {
     }
     if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $invalidStaging) -eq 0) {
         throw "Self-test expected placeholder staging env to fail"
+    }
+
+    $missingPublicBaseStaging = Join-Path $tempDir "missing-public-base-staging.env"
+    New-SelfTestEnvFile -FilePath $missingPublicBaseStaging -Overrides @{} -RemoveKeys @("SDK_PUBLIC_BASE_URL")
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $missingPublicBaseStaging) -eq 0) {
+        throw "Self-test expected missing staging SDK_PUBLIC_BASE_URL to fail"
+    }
+
+    $legacyPublicUrlStaging = Join-Path $tempDir "legacy-public-url-staging.env"
+    New-SelfTestEnvFile -FilePath $legacyPublicUrlStaging -Overrides @{
+        SDK_URL = "https://staging-sdk.vertoad.internal/vertoad-sdk.js"
+        ADS_URL = "https://staging-ads.vertoad.internal"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $legacyPublicUrlStaging) -eq 0) {
+        throw "Self-test expected deprecated SDK_URL/ADS_URL to fail"
+    }
+
+    $sdkScriptPathStaging = Join-Path $tempDir "sdk-script-path-staging.env"
+    New-SelfTestEnvFile -FilePath $sdkScriptPathStaging -Overrides @{
+        SDK_PUBLIC_BASE_URL = "https://staging-sdk.vertoad.internal/vertoad-sdk.js"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $sdkScriptPathStaging) -eq 0) {
+        throw "Self-test expected SDK_PUBLIC_BASE_URL with a script filename to fail"
+    }
+
+    $adsQueryStaging = Join-Path $tempDir "ads-query-staging.env"
+    New-SelfTestEnvFile -FilePath $adsQueryStaging -Overrides @{
+        ADS_PUBLIC_BASE_URL = "https://staging-ads.vertoad.internal/base?tenant=staging"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $adsQueryStaging) -eq 0) {
+        throw "Self-test expected ADS_PUBLIC_BASE_URL with a query to fail"
+    }
+
+    $insecurePublicBaseStaging = Join-Path $tempDir "insecure-public-base-staging.env"
+    New-SelfTestEnvFile -FilePath $insecurePublicBaseStaging -Overrides @{
+        SDK_PUBLIC_BASE_URL = "http://staging-sdk.vertoad.internal"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $insecurePublicBaseStaging) -eq 0) {
+        throw "Self-test expected staging SDK_PUBLIC_BASE_URL without HTTPS to fail"
     }
 
     Write-Host "Self-test passed."

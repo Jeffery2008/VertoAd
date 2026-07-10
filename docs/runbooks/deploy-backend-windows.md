@@ -18,6 +18,10 @@ Use `-Env prod -Path C:\vertoad\env\prod.env` for production. The committed
 `*.example.env` files are templates and should keep failing strict staging/prod
 checks until placeholders are replaced outside Git.
 
+The runtime file must define `SDK_PUBLIC_BASE_URL` and `ADS_PUBLIC_BASE_URL` as
+HTTP(S) origins/base URLs; staging and production values must use HTTPS. Do not use `APP_URL`, `SDK_URL`, or `ADS_URL` as
+substitutes, and do not include `/vertoad-sdk.js` in the SDK base value.
+
 ## Deploy
 
 ```powershell

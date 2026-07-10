@@ -28,6 +28,28 @@ Local examples may contain placeholders. Staging and production examples are
 templates only; copy them into the target environment's secret location, replace
 all placeholder values, and validate the real runtime file before deployment.
 
+### Publisher Integration Public Bases
+
+Publisher integration code uses two backend runtime variables:
+
+```text
+SDK_PUBLIC_BASE_URL=https://sdk.vertoad.example
+ADS_PUBLIC_BASE_URL=https://ads.vertoad.example
+```
+
+Both values are HTTP(S) origins or base URLs. They may include a deployment base
+path, but must not include credentials, a query, or a fragment.
+`SDK_PUBLIC_BASE_URL` must not include a JavaScript filename: the integration
+endpoint appends `/vertoad-sdk.js`. The ads endpoint similarly appends paths such
+as `/api/v1/ads/serve` to `ADS_PUBLIC_BASE_URL`.
+
+`APP_URL` identifies the SPA origin and is never a fallback for either public
+base. Local and test runtime defaults are `http://localhost:5173` for the SDK and
+`http://localhost:8080` for ads. Staging and production require both variables;
+both must use HTTPS. The backend fails closed when either is absent, and the deployment validator
+rejects missing or malformed values. Legacy `SDK_URL` and `ADS_URL` keys are
+rejected to avoid mixing a script URL with a public base URL.
+
 ## Frontend
 
 Cloudflare Pages should build from the `frontend` repository.

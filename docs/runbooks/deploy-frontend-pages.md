@@ -42,5 +42,9 @@ Expected evidence:
 
 - Keep staging and production Pages projects or environments separate.
 - Do not reuse production API, OAuth, Turnstile, or asset variables in staging.
-- Frontend Pages variables should point at the matching backend domains:
-  `API_URL`, `ADS_URL`, `SDK_URL`, and `ASSETS_URL`.
+- Configure Pages with the Vite variables consumed by the SPA, including
+  `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITE_KEY`.
+- Publisher snippets receive their public domains from the backend deployment's
+  `SDK_PUBLIC_BASE_URL` and `ADS_PUBLIC_BASE_URL`. These are origin/base values;
+  do not set the retired `SDK_URL` or `ADS_URL` keys, and do not include
+  `/vertoad-sdk.js` in `SDK_PUBLIC_BASE_URL`.
