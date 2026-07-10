@@ -28,3 +28,20 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify-deployment-env.ps1 -Se
 templates are intentionally fail-closed; copy the matching template into the
 target environment's secret store, replace all placeholders, and validate that
 real runtime file before expecting the validator to pass.
+
+## Backup Recovery Gate
+
+Before a production release, run the targeted backup suite and OpenAPI gate:
+
+```powershell
+cd backend
+$files = rg --files tests | Where-Object { $_ -match 'Backup|ProcessMysql' }
+php vendor/bin/phpunit @files --fail-on-warning --fail-on-risky
+composer openapi:check
+```
+
+Staging must then complete the real rehearsal in
+[Backup And Restore](runbooks/backup-restore.md). Acceptance requires trusted
+manifest and object hashes, AES256 storage metadata, restored MySQL and critical
+objects, completed source/restore jobs, valid restore evidence, and rejection of
+same-size manifest/object tampering.

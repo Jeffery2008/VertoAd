@@ -505,6 +505,11 @@ AI 审核：
 - 业务配置版本备份。
 - staging 定期演练恢复。
 - 备份和恢复操作写审计日志。
+- 当前后端已实现持久化 `operation_backup_jobs`、乐观并发 claim、同一源备份仅一个 active restore、受保护的 `backup-create`/`backup-restore` Cron job，以及查询、创建、详情、staging-only 恢复四个 Operations API；所有接口使用统一 envelope、细粒度平台权限并纳入 OpenAPI 3.1 契约。
+- MySQL 备份 runner 通过参数数组直接启动 `mysqldump`/`mysql`，不经过 shell，密码只通过子进程 `MYSQL_PWD` 注入；恢复环境在 API 和 executor 双重校验，生产环境默认并必须禁用恢复。
+- 备份目标使用独立 `BACKUP_S3_*` S3-compatible/MinIO 配置；staging/prod 强制 HTTPS，并拒绝与素材主存储相同的 endpoint + bucket。备份对象使用 SSE，默认 `AES256`。
+- 数据库保存可信 `manifest_sha256`；MySQL dump、配置快照、manifest、creative、confirmed withdrawal proof 和 completed Parquet 对象在上传/复制/恢复前后校验大小与 SHA-256。同大小 manifest 或对象篡改必须拒绝恢复。
+- 恢复完成后写入 `vertoad-restore-evidence-v1` evidence，保留源备份、可信 manifest 哈希、MySQL 哈希、恢复对象数、操作者、原因和完成时间；Operations summary 从持久化 job 动态派生最近备份与演练证据。
 
 部署：
 

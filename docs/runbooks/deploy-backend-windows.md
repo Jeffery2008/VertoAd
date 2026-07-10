@@ -22,6 +22,11 @@ The runtime file must define `SDK_PUBLIC_BASE_URL` and `ADS_PUBLIC_BASE_URL` as
 HTTP(S) origins/base URLs; staging and production values must use HTTPS. Do not use `APP_URL`, `SDK_URL`, or `ADS_URL` as
 substitutes, and do not include `/vertoad-sdk.js` in the SDK base value.
 
+The host must also provide `mysqldump.exe` and `mysql.exe` at the configured
+`BACKUP_MYSQL_DUMP_BINARY` and `BACKUP_MYSQL_RESTORE_BINARY` paths. Configure a
+dedicated HTTPS `BACKUP_S3_*` target and writable `BACKUP_TEMP_DIR`; see
+[Backup And Restore](backup-restore.md). Production restore must remain disabled.
+
 ## Deploy
 
 ```powershell
@@ -58,7 +63,8 @@ Expected evidence:
 - Composer install exits 0 and does not install dev packages.
 - Phinx migrations exit 0.
 - Health endpoint returns HTTP 200.
-- Cron status lists the registered jobs, including `config-cache-refresh`.
+- Cron status lists the registered jobs, including `config-cache-refresh`,
+  `backup-create`, and `backup-restore`.
 
 ## Notes
 

@@ -112,7 +112,15 @@ function Test-ValueAllowedForEnv {
         return $false
     }
 
-    if ($Key -in @("OAUTH_PRIVATE_KEY_PATH", "OAUTH_PUBLIC_KEY_PATH", "ARCHIVE_DUCKDB_BINARY", "ARCHIVE_TEMP_DIR")) {
+    if ($Key -in @(
+        "OAUTH_PRIVATE_KEY_PATH",
+        "OAUTH_PUBLIC_KEY_PATH",
+        "ARCHIVE_DUCKDB_BINARY",
+        "ARCHIVE_TEMP_DIR",
+        "BACKUP_TEMP_DIR",
+        "BACKUP_MYSQL_DUMP_BINARY",
+        "BACKUP_MYSQL_RESTORE_BINARY"
+    )) {
         return $true
     }
 
@@ -215,6 +223,19 @@ function Get-RequiredEnvKeys {
         "S3_SECRET_ACCESS_KEY",
         "S3_PATH_STYLE_ENDPOINT",
         "R2_PUBLIC_BASE_URL",
+        "BACKUP_BASE_OBJECT_KEY",
+        "BACKUP_TEMP_DIR",
+        "BACKUP_MYSQL_DUMP_BINARY",
+        "BACKUP_MYSQL_RESTORE_BINARY",
+        "BACKUP_COMMAND_TIMEOUT_SECONDS",
+        "BACKUP_RESTORE_ALLOWED_ENVIRONMENTS",
+        "BACKUP_S3_ENDPOINT",
+        "BACKUP_S3_REGION",
+        "BACKUP_S3_BUCKET",
+        "BACKUP_S3_ACCESS_KEY_ID",
+        "BACKUP_S3_SECRET_ACCESS_KEY",
+        "BACKUP_S3_PATH_STYLE_ENDPOINT",
+        "BACKUP_S3_SERVER_SIDE_ENCRYPTION",
         "ARCHIVE_WRITER",
         "ARCHIVE_COLD_QUERY_RUNNER",
         "ARCHIVE_RAW_EVENTS_BASE_OBJECT_KEY",
@@ -268,6 +289,19 @@ function Get-StrictEnvKeys {
         "S3_SECRET_ACCESS_KEY",
         "S3_PATH_STYLE_ENDPOINT",
         "R2_PUBLIC_BASE_URL",
+        "BACKUP_BASE_OBJECT_KEY",
+        "BACKUP_TEMP_DIR",
+        "BACKUP_MYSQL_DUMP_BINARY",
+        "BACKUP_MYSQL_RESTORE_BINARY",
+        "BACKUP_COMMAND_TIMEOUT_SECONDS",
+        "BACKUP_RESTORE_ALLOWED_ENVIRONMENTS",
+        "BACKUP_S3_ENDPOINT",
+        "BACKUP_S3_REGION",
+        "BACKUP_S3_BUCKET",
+        "BACKUP_S3_ACCESS_KEY_ID",
+        "BACKUP_S3_SECRET_ACCESS_KEY",
+        "BACKUP_S3_PATH_STYLE_ENDPOINT",
+        "BACKUP_S3_SERVER_SIDE_ENCRYPTION",
         "ARCHIVE_WRITER",
         "ARCHIVE_COLD_QUERY_RUNNER",
         "ARCHIVE_RAW_EVENTS_BASE_OBJECT_KEY",
@@ -323,6 +357,49 @@ function Invoke-DeploymentEnvValidation {
         $issue = Get-PublicBaseUrlIssue -Key $key -Value $entries[$key] -EnvironmentName $EnvironmentName
         if ($null -ne $issue) {
             $issues.Add($issue) | Out-Null
+        }
+    }
+
+    if ($entries.ContainsKey("BACKUP_S3_ENDPOINT")) {
+        $backupEndpoint = $entries["BACKUP_S3_ENDPOINT"].Trim().Trim('"').Trim("'")
+        [Uri] $backupUri = $null
+        if (-not [Uri]::TryCreate($backupEndpoint, [UriKind]::Absolute, [ref] $backupUri) -or
+            $backupUri.Scheme -notin @("http", "https") -or
+            [string]::IsNullOrWhiteSpace($backupUri.Host)) {
+            $issues.Add("BACKUP_S3_ENDPOINT must be an absolute HTTP(S) URL") | Out-Null
+        }
+        elseif ($EnvironmentName -ne "local" -and $backupUri.Scheme -ne "https") {
+            $issues.Add("BACKUP_S3_ENDPOINT must use HTTPS outside local") | Out-Null
+        }
+    }
+
+    if ($entries.ContainsKey("BACKUP_S3_SERVER_SIDE_ENCRYPTION") -and
+        $entries["BACKUP_S3_SERVER_SIDE_ENCRYPTION"] -notin @("AES256", "aws:kms")) {
+        $issues.Add("BACKUP_S3_SERVER_SIDE_ENCRYPTION must be AES256 or aws:kms") | Out-Null
+    }
+
+    if ($entries.ContainsKey("BACKUP_COMMAND_TIMEOUT_SECONDS") -and
+        ($entries["BACKUP_COMMAND_TIMEOUT_SECONDS"] -notmatch '^\d+$' -or
+         [int64] $entries["BACKUP_COMMAND_TIMEOUT_SECONDS"] -le 0)) {
+        $issues.Add("BACKUP_COMMAND_TIMEOUT_SECONDS must be a positive integer") | Out-Null
+    }
+
+    if ($entries.ContainsKey("BACKUP_S3_ENDPOINT") -and $entries.ContainsKey("S3_ENDPOINT") -and
+        $entries.ContainsKey("BACKUP_S3_BUCKET") -and $entries.ContainsKey("S3_BUCKET")) {
+        $backupEndpoint = $entries["BACKUP_S3_ENDPOINT"].Trim().Trim('"').Trim("'").TrimEnd('/').ToLowerInvariant()
+        $primaryEndpoint = $entries["S3_ENDPOINT"].Trim().Trim('"').Trim("'").TrimEnd('/').ToLowerInvariant()
+        if ($backupEndpoint -eq $primaryEndpoint -and $entries["BACKUP_S3_BUCKET"] -eq $entries["S3_BUCKET"]) {
+            $issues.Add("backup storage must use a bucket isolated from primary object storage") | Out-Null
+        }
+    }
+
+    if ($entries.ContainsKey("BACKUP_RESTORE_ALLOWED_ENVIRONMENTS")) {
+        $restoreEnvironments = @($entries["BACKUP_RESTORE_ALLOWED_ENVIRONMENTS"].Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+        if ($EnvironmentName -eq "staging" -and "staging" -notin $restoreEnvironments) {
+            $issues.Add("staging must be included in BACKUP_RESTORE_ALLOWED_ENVIRONMENTS") | Out-Null
+        }
+        if ($EnvironmentName -eq "prod" -and ($restoreEnvironments -contains "prod" -or $restoreEnvironments -contains "production")) {
+            $issues.Add("production restore must remain disabled in BACKUP_RESTORE_ALLOWED_ENVIRONMENTS") | Out-Null
         }
     }
 
@@ -415,6 +492,19 @@ function New-SelfTestEnvFile {
         S3_SECRET_ACCESS_KEY = "staging-s3-secret-key"
         S3_PATH_STYLE_ENDPOINT = "true"
         R2_PUBLIC_BASE_URL = "https://assets-staging.vertoad.internal"
+        BACKUP_BASE_OBJECT_KEY = "backups"
+        BACKUP_TEMP_DIR = "C:\vertoad\backup-tmp"
+        BACKUP_MYSQL_DUMP_BINARY = "C:\tools\mysql\bin\mysqldump.exe"
+        BACKUP_MYSQL_RESTORE_BINARY = "C:\tools\mysql\bin\mysql.exe"
+        BACKUP_COMMAND_TIMEOUT_SECONDS = "900"
+        BACKUP_RESTORE_ALLOWED_ENVIRONMENTS = "staging"
+        BACKUP_S3_ENDPOINT = "https://backup-staging.vertoad.invalid"
+        BACKUP_S3_REGION = "us-east-1"
+        BACKUP_S3_BUCKET = "vertoad-staging-backups"
+        BACKUP_S3_ACCESS_KEY_ID = "staging-backup-access-key"
+        BACKUP_S3_SECRET_ACCESS_KEY = "staging-backup-secret-key"
+        BACKUP_S3_PATH_STYLE_ENDPOINT = "true"
+        BACKUP_S3_SERVER_SIDE_ENCRYPTION = "AES256"
         ARCHIVE_WRITER = "duckdb-s3"
         ARCHIVE_COLD_QUERY_RUNNER = "duckdb-s3"
         ARCHIVE_RAW_EVENTS_BASE_OBJECT_KEY = "s3://vertoad-staging-archive/raw-events"
@@ -470,6 +560,7 @@ function Invoke-SelfTest {
         OAUTH_PRIVATE_KEY_PASSPHRASE = "replace-with-local-oauth-private-key-passphrase"
         ARCHIVE_WRITER = "deterministic"
         ARCHIVE_COLD_QUERY_RUNNER = "fixture"
+        BACKUP_S3_ENDPOINT = "http://127.0.0.1:9000"
     }
     if ((Invoke-DeploymentEnvValidation -EnvironmentName "local" -FilePath $validLocal) -ne 0) {
         throw "Self-test expected local env to pass"
@@ -479,6 +570,23 @@ function Invoke-SelfTest {
     New-SelfTestEnvFile -FilePath $validStaging -Overrides @{}
     if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $validStaging) -ne 0) {
         throw "Self-test expected strict staging env to pass"
+    }
+
+    $sharedBackupStaging = Join-Path $tempDir "shared-backup-staging.env"
+    New-SelfTestEnvFile -FilePath $sharedBackupStaging -Overrides @{
+        BACKUP_S3_ENDPOINT = "https://r2-staging.vertoad.invalid"
+        BACKUP_S3_BUCKET = "vertoad-staging-assets"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $sharedBackupStaging) -eq 0) {
+        throw "Self-test expected shared primary/backup storage to fail"
+    }
+
+    $insecureBackupStaging = Join-Path $tempDir "insecure-backup-staging.env"
+    New-SelfTestEnvFile -FilePath $insecureBackupStaging -Overrides @{
+        BACKUP_S3_ENDPOINT = "http://backup-staging.vertoad.invalid"
+    }
+    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $insecureBackupStaging) -eq 0) {
+        throw "Self-test expected insecure BACKUP_S3_ENDPOINT to fail"
     }
 
     $invalidStaging = Join-Path $tempDir "bad-staging.env"

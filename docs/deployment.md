@@ -11,6 +11,7 @@
 - [Deploy Backend on Windows Server 2012](runbooks/deploy-backend-windows.md)
 - [Deploy Frontend to Cloudflare Pages](runbooks/deploy-frontend-pages.md)
 - [Rollback Runbook](runbooks/rollback.md)
+- [Backup And Restore Runbook](runbooks/backup-restore.md)
 - [Acceptance Matrix](acceptance.md)
 
 ## Env Validation
@@ -187,6 +188,20 @@ content types, and magic signatures are read from the active
 `system_config_versions.assets.upload_policy` record. Keep only the S3/R2
 endpoint, bucket, public asset base URL, and access secrets in `.env` or the
 deployment secret store.
+
+### Dedicated Backup Storage
+
+Backups use the independent `BACKUP_S3_*` configuration documented in the
+[backup and restore runbook](runbooks/backup-restore.md). The backend rejects a
+staging/production backup endpoint without HTTPS and rejects a backup target
+that resolves to the same endpoint and bucket as primary `S3_*` object storage.
+This keeps a primary bucket deletion or credential incident from destroying the
+recovery copy at the same time.
+
+The protected `backup-create` job processes one queued backup. The protected
+`backup-restore` job processes one staging-only restore request. Production
+must keep `BACKUP_RESTORE_ALLOWED_ENVIRONMENTS=staging`, so restore remains
+unavailable even to an authenticated operator.
 
 ### Archive / DuckDB Cold Data
 
