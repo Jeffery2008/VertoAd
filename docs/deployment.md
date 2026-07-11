@@ -203,6 +203,31 @@ content types, and magic signatures are read from the active
 endpoint, bucket, public asset base URL, and access secrets in `.env` or the
 deployment secret store.
 
+### Private Withdrawal Payment Proof Storage
+
+Payment receipts contain financial and personal data and must not be stored in
+the public creative asset bucket. Staging and production require a dedicated
+private S3-compatible bucket:
+
+```text
+WITHDRAWAL_PROOF_S3_ENDPOINT=https://private-minio.example.com
+WITHDRAWAL_PROOF_S3_REGION=us-east-1
+WITHDRAWAL_PROOF_S3_BUCKET=vertoad-withdrawal-proofs-prod
+WITHDRAWAL_PROOF_S3_ACCESS_KEY_ID=<secret>
+WITHDRAWAL_PROOF_S3_SECRET_ACCESS_KEY=<secret>
+WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT=true
+WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION=AES256
+WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES=10485760
+```
+
+The endpoint must use HTTPS. `WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES` must remain
+`10485760`, matching the API and database payment-proof limit. Its endpoint + bucket pair must differ from both
+the public `S3_*` asset location and the `BACKUP_S3_*` backup target. Do not
+publish this bucket through a CDN or anonymous bucket policy. The API signs an
+SSE-required PUT and later reads the object through authenticated S3 calls to
+compute SHA-256 and validate MIME, size, magic bytes, and the actual SSE
+metadata; clients never provide trusted proof checksums.
+
 ### Dedicated Backup Storage
 
 Backups use the independent `BACKUP_S3_*` configuration documented in the

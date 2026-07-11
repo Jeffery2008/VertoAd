@@ -55,6 +55,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - 使用 AWS S3 SDK 的 S3-compatible 抽象。
   - 初始配置指向 Cloudflare R2，后续可迁移其他 S3 兼容服务。
   - 素材上传采用后端签名直传，后端确认后落库。
+  - 财务付款凭证使用独立、非公开的 `WITHDRAWAL_PROOF_S3_*` bucket，不得与公开素材 bucket 或 `BACKUP_S3_*` 备份目标重合；staging/prod 强制 HTTPS 和 SSE，`WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES` 必须与 API/数据库的 10 MiB 上限一致。确认接口只接收 `proof_id`，后端通过私有 S3 API 校验对象 key、MIME、大小、魔数和实际 SSE 元数据并计算权威 SHA-256，不能信任客户端提交的对象元数据或 checksum。
   - Cloudflare R2 官方支持 `aws-sdk-php` 和 presigned URL：<https://developers.cloudflare.com/r2/examples/aws/aws-sdk-php/>
 - **网络**
   - 前端、API、广告投放、SDK、素材访问都走 Cloudflare 代理。
@@ -322,6 +323,7 @@ Fabric 投放方式：
 - 站长收益先记点数。
 - 提现按固定比例折算人民币。
 - 流程：站长申请 -> 管理员/财务审核 -> 人工打款 -> 标记完成并上传凭证/备注。
+- 审核状态与付款状态独立；只有 `review_status=approved` 后才能上传付款凭证，标记 `payment_status=paid` 必须绑定同一提现、同一站长组织的 server-verified 凭证、付款人、非空备注和付款时间。
 - 支持提现拒绝、撤销、重新申请。
 
 站长分成：
@@ -508,9 +510,10 @@ AI 审核：
 - 备份和恢复操作写审计日志。
 - 当前后端已实现持久化 `operation_backup_jobs`、乐观并发 claim、同一源备份仅一个 active restore、受保护的 `backup-create`/`backup-restore` Cron job，以及查询、创建、详情、staging-only 恢复四个 Operations API；所有接口使用统一 envelope、细粒度平台权限并纳入 OpenAPI 3.1 契约。
 - MySQL 备份 runner 通过参数数组直接启动 `mysqldump`/`mysql`，不经过 shell，密码只通过子进程 `MYSQL_PWD` 注入；恢复环境在 API 和 executor 双重校验，生产环境默认并必须禁用恢复。
-- 备份目标使用独立 `BACKUP_S3_*` S3-compatible/MinIO 配置；staging/prod 强制 HTTPS，并拒绝与素材主存储相同的 endpoint + bucket。备份对象使用 SSE，默认 `AES256`。
-- 数据库保存可信 `manifest_sha256`；MySQL dump、配置快照、manifest、creative、confirmed withdrawal proof 和 completed Parquet 对象在上传/复制/恢复前后校验大小与 SHA-256。同大小 manifest 或对象篡改必须拒绝恢复。
-- 恢复完成后写入 `vertoad-restore-evidence-v1` evidence，保留源备份、可信 manifest 哈希、MySQL 哈希、恢复对象数、操作者、原因和完成时间；Operations summary 从持久化 job 动态派生最近备份与演练证据。
+- 关键对象通过稳定 source registry 管理：`assets` 和 `archive` 读取主 `S3_*` 存储，`withdrawal_proofs` 读取独立私有 `WITHDRAWAL_PROOF_S3_*` 存储；只备份 creative、`verified` payment proof 和 `completed` Parquet 分区。备份目标使用独立 `BACKUP_S3_*` S3-compatible/MinIO 配置，不得与任一 source endpoint + bucket 重合；staging/prod 强制 HTTPS，目标对象使用 SSE，默认 `AES256`。
+- source 与 BACKUP target 可以跨 endpoint/provider；executor 禁止依赖 S3 `CopyObject`，必须经 `BACKUP_TEMP_DIR` 的 job-scoped 临时文件下载、校验、上传并在成功或失败后清理，恢复时按原 source 和 MIME 写回。
+- 数据库保存可信 `manifest_sha256`；manifest 使用 `vertoad-backup-manifest-v2`，每个对象固定记录 `source_storage`、`source_key`、`target_key`、`content_type`、`bytes`、`sha256`。恢复前严格校验 schema/identity、可信 job metadata、source/target key 唯一性、MIME 格式、总字节数及实际对象/临时文件的精确 bytes + SHA-256，恢复写回后再次校验；同大小 manifest 或对象篡改必须拒绝。
+- 恢复完成后写入 `vertoad-restore-evidence-v1` evidence，保留源备份、可信 manifest 哈希、MySQL 哈希、恢复对象数、操作者、原因和完成时间；Operations summary 从持久化 job 动态派生最近备份与演练证据。每次 staging 演练必须留存真实 source/target endpoint 的 job、manifest、SSE、逐 source 恢复校验及应用 smoke evidence；内存测试不能替代 hosted MinIO/S3-compatible rehearsal，未实际执行并留证时不得声称完成。
 
 部署：
 

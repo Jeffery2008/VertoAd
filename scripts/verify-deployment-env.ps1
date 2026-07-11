@@ -165,6 +165,78 @@ function Get-PublicBaseUrlIssue {
     return $null
 }
 
+function Get-S3EndpointIssue {
+    param(
+        [string] $Key,
+        [string] $Value,
+        [string] $EnvironmentName
+    )
+
+    $trimmed = $Value.Trim().Trim('"').Trim("'")
+    [Uri] $uri = $null
+    if (-not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref] $uri) -or
+        $uri.Scheme -notin @("http", "https") -or
+        [string]::IsNullOrWhiteSpace($uri.Host)) {
+        return "$Key must be an absolute HTTP(S) URL"
+    }
+
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo) -or
+        -not [string]::IsNullOrEmpty($uri.Query) -or
+        -not [string]::IsNullOrEmpty($uri.Fragment)) {
+        return "$Key must not contain credentials, a query, or a fragment"
+    }
+
+    if ($EnvironmentName -ne "local" -and $uri.Scheme -ne "https") {
+        return "$Key must use HTTPS outside local"
+    }
+
+    return $null
+}
+
+function Get-NormalizedS3Endpoint {
+    param([string] $Value)
+
+    $trimmed = $Value.Trim().Trim('"').Trim("'")
+    [Uri] $uri = $null
+    if ([Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref] $uri) -and
+        $uri.Scheme -in @("http", "https") -and
+        -not [string]::IsNullOrWhiteSpace($uri.Host)) {
+        $normalizedScheme = $uri.Scheme.ToLowerInvariant()
+        $normalizedHost = $uri.Host.ToLowerInvariant()
+        $normalizedPort = if ($uri.IsDefaultPort) { "" } else { ":$($uri.Port)" }
+        $normalizedPath = $uri.AbsolutePath.TrimEnd('/').ToLowerInvariant()
+
+        return "${normalizedScheme}://$normalizedHost$normalizedPort$normalizedPath"
+    }
+
+    return $trimmed.TrimEnd('/').ToLowerInvariant()
+}
+
+function Get-NormalizedS3Bucket {
+    param([string] $Value)
+
+    return $Value.Trim().Trim('"').Trim("'").ToLowerInvariant()
+}
+
+function Test-SameS3Location {
+    param(
+        [string] $LeftEndpoint,
+        [string] $LeftBucket,
+        [string] $RightEndpoint,
+        [string] $RightBucket
+    )
+
+    $normalizedLeftEndpoint = Get-NormalizedS3Endpoint -Value $LeftEndpoint
+    $normalizedRightEndpoint = Get-NormalizedS3Endpoint -Value $RightEndpoint
+    $normalizedLeftBucket = Get-NormalizedS3Bucket -Value $LeftBucket
+    $normalizedRightBucket = Get-NormalizedS3Bucket -Value $RightBucket
+
+    return -not [string]::IsNullOrWhiteSpace($normalizedLeftEndpoint) -and
+        -not [string]::IsNullOrWhiteSpace($normalizedLeftBucket) -and
+        $normalizedLeftEndpoint -ceq $normalizedRightEndpoint -and
+        $normalizedLeftBucket -eq $normalizedRightBucket
+}
+
 function Get-RequiredEnvKeys {
     return @(
         "APP_ENV",
@@ -258,6 +330,19 @@ function Get-LocalOnlyRequiredEnvKeys {
     )
 }
 
+function Get-HostedOnlyRequiredEnvKeys {
+    return @(
+        "WITHDRAWAL_PROOF_S3_ENDPOINT",
+        "WITHDRAWAL_PROOF_S3_REGION",
+        "WITHDRAWAL_PROOF_S3_BUCKET",
+        "WITHDRAWAL_PROOF_S3_ACCESS_KEY_ID",
+        "WITHDRAWAL_PROOF_S3_SECRET_ACCESS_KEY",
+        "WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT",
+        "WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION",
+        "WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES"
+    )
+}
+
 function Get-StrictEnvKeys {
     return @(
         "APP_KEY",
@@ -289,6 +374,14 @@ function Get-StrictEnvKeys {
         "S3_SECRET_ACCESS_KEY",
         "S3_PATH_STYLE_ENDPOINT",
         "R2_PUBLIC_BASE_URL",
+        "WITHDRAWAL_PROOF_S3_ENDPOINT",
+        "WITHDRAWAL_PROOF_S3_REGION",
+        "WITHDRAWAL_PROOF_S3_BUCKET",
+        "WITHDRAWAL_PROOF_S3_ACCESS_KEY_ID",
+        "WITHDRAWAL_PROOF_S3_SECRET_ACCESS_KEY",
+        "WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT",
+        "WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION",
+        "WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES",
         "BACKUP_BASE_OBJECT_KEY",
         "BACKUP_TEMP_DIR",
         "BACKUP_MYSQL_DUMP_BINARY",
@@ -318,7 +411,9 @@ function Get-StrictEnvKeys {
 function Invoke-DeploymentEnvValidation {
     param(
         [string] $EnvironmentName,
-        [string] $FilePath
+        [string] $FilePath,
+        [System.Collections.Generic.List[string]] $IssueSink = $null,
+        [switch] $Quiet
     )
 
     $entries = Get-EnvFileEntries -FilePath $FilePath
@@ -327,6 +422,9 @@ function Invoke-DeploymentEnvValidation {
 
     if ($EnvironmentName -eq "local") {
         $requiredKeys += @(Get-LocalOnlyRequiredEnvKeys)
+    }
+    else {
+        $requiredKeys += @(Get-HostedOnlyRequiredEnvKeys)
     }
 
     foreach ($key in $requiredKeys) {
@@ -357,6 +455,65 @@ function Invoke-DeploymentEnvValidation {
         $issue = Get-PublicBaseUrlIssue -Key $key -Value $entries[$key] -EnvironmentName $EnvironmentName
         if ($null -ne $issue) {
             $issues.Add($issue) | Out-Null
+        }
+    }
+
+    if ($EnvironmentName -ne "local") {
+        if ($entries.ContainsKey("WITHDRAWAL_PROOF_S3_ENDPOINT")) {
+            $issue = Get-S3EndpointIssue `
+                -Key "WITHDRAWAL_PROOF_S3_ENDPOINT" `
+                -Value $entries["WITHDRAWAL_PROOF_S3_ENDPOINT"] `
+                -EnvironmentName $EnvironmentName
+            if ($null -ne $issue) {
+                $issues.Add($issue) | Out-Null
+            }
+        }
+
+        if ($entries.ContainsKey("WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT")) {
+            $pathStyle = $entries["WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT"].Trim().Trim('"').Trim("'").ToLowerInvariant()
+            if ($pathStyle -notin @("true", "false")) {
+                $issues.Add("WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT must be true or false") | Out-Null
+            }
+        }
+
+        if ($entries.ContainsKey("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION")) {
+            $serverSideEncryption = $entries["WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION"].Trim().Trim('"').Trim("'")
+            if ($serverSideEncryption -cnotin @("AES256", "aws:kms")) {
+                $issues.Add("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION must be AES256 or aws:kms") | Out-Null
+            }
+        }
+
+        if ($entries.ContainsKey("WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES")) {
+            $rawMaxInspectBytes = $entries["WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES"].Trim().Trim('"').Trim("'")
+            [int64] $maxInspectBytes = 0
+            $maxInspectBytesParsed = [int64]::TryParse($rawMaxInspectBytes, [ref] $maxInspectBytes)
+            if ($rawMaxInspectBytes -notmatch '^\d+$' -or -not $maxInspectBytesParsed) {
+                $issues.Add("WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES must be an integer") | Out-Null
+            }
+            elseif ($maxInspectBytes -ne 10485760) {
+                $issues.Add("WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES must equal 10485760 bytes") | Out-Null
+            }
+        }
+
+        $proofLocationKeys = @("WITHDRAWAL_PROOF_S3_ENDPOINT", "WITHDRAWAL_PROOF_S3_BUCKET")
+        if (($proofLocationKeys | Where-Object { -not $entries.ContainsKey($_) }).Count -eq 0) {
+            if ($entries.ContainsKey("S3_ENDPOINT") -and $entries.ContainsKey("S3_BUCKET") -and
+                (Test-SameS3Location `
+                    -LeftEndpoint $entries["WITHDRAWAL_PROOF_S3_ENDPOINT"] `
+                    -LeftBucket $entries["WITHDRAWAL_PROOF_S3_BUCKET"] `
+                    -RightEndpoint $entries["S3_ENDPOINT"] `
+                    -RightBucket $entries["S3_BUCKET"])) {
+                $issues.Add("withdrawal proof storage must use a bucket isolated from public asset storage") | Out-Null
+            }
+
+            if ($entries.ContainsKey("BACKUP_S3_ENDPOINT") -and $entries.ContainsKey("BACKUP_S3_BUCKET") -and
+                (Test-SameS3Location `
+                    -LeftEndpoint $entries["WITHDRAWAL_PROOF_S3_ENDPOINT"] `
+                    -LeftBucket $entries["WITHDRAWAL_PROOF_S3_BUCKET"] `
+                    -RightEndpoint $entries["BACKUP_S3_ENDPOINT"] `
+                    -RightBucket $entries["BACKUP_S3_BUCKET"])) {
+                $issues.Add("withdrawal proof storage must use a bucket isolated from backup target storage") | Out-Null
+            }
         }
     }
 
@@ -443,15 +600,25 @@ function Invoke-DeploymentEnvValidation {
         }
     }
 
-    if ($issues.Count -gt 0) {
-        Write-Host "$EnvironmentName env check failed for $FilePath"
+    if ($null -ne $IssueSink) {
         foreach ($issue in $issues) {
-            Write-Host " - $issue"
+            $IssueSink.Add($issue) | Out-Null
+        }
+    }
+
+    if ($issues.Count -gt 0) {
+        if (-not $Quiet) {
+            Write-Host "$EnvironmentName env check failed for $FilePath"
+            foreach ($issue in $issues) {
+                Write-Host " - $issue"
+            }
         }
         return 1
     }
 
-    Write-Host "$EnvironmentName env check passed for $FilePath"
+    if (-not $Quiet) {
+        Write-Host "$EnvironmentName env check passed for $FilePath"
+    }
     return 0
 }
 
@@ -519,6 +686,14 @@ function New-SelfTestEnvFile {
         S3_SECRET_ACCESS_KEY = "staging-s3-secret-key"
         S3_PATH_STYLE_ENDPOINT = "true"
         R2_PUBLIC_BASE_URL = "https://assets-staging.vertoad.internal"
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://proof-storage-staging.vertoad.invalid"
+        WITHDRAWAL_PROOF_S3_REGION = "us-east-1"
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-withdrawal-proofs"
+        WITHDRAWAL_PROOF_S3_ACCESS_KEY_ID = "staging-withdrawal-proof-access-id"
+        WITHDRAWAL_PROOF_S3_SECRET_ACCESS_KEY = "staging-withdrawal-proof-secret-value"
+        WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT = "true"
+        WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION = "AES256"
+        WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES = "10485760"
         BACKUP_BASE_OBJECT_KEY = "backups"
         BACKUP_TEMP_DIR = "C:\vertoad\backup-tmp"
         BACKUP_MYSQL_DUMP_BINARY = "C:\tools\mysql\bin\mysqldump.exe"
@@ -559,6 +734,67 @@ function New-SelfTestEnvFile {
     Set-Content -LiteralPath $FilePath -Value $lines
 }
 
+function Assert-SelfTestValidation {
+    param(
+        [string] $Name,
+        [string] $EnvironmentName,
+        [string] $FilePath,
+        [int] $ExpectedExitCode,
+        [string[]] $ExpectedIssues = @()
+    )
+
+    $actualIssues = New-Object System.Collections.Generic.List[string]
+    $actualExitCode = Invoke-DeploymentEnvValidation `
+        -EnvironmentName $EnvironmentName `
+        -FilePath $FilePath `
+        -IssueSink $actualIssues `
+        -Quiet
+
+    if ($actualExitCode -ne $ExpectedExitCode) {
+        throw "Self-test '$Name' expected exit code $ExpectedExitCode, got $actualExitCode"
+    }
+
+    if ($actualIssues.Count -ne $ExpectedIssues.Count) {
+        throw "Self-test '$Name' expected issues '$($ExpectedIssues -join ' | ')', got '$($actualIssues -join ' | ')'."
+    }
+
+    for ($index = 0; $index -lt $ExpectedIssues.Count; $index++) {
+        if ($actualIssues[$index] -ne $ExpectedIssues[$index]) {
+            throw "Self-test '$Name' expected issue '$($ExpectedIssues[$index])', got '$($actualIssues[$index])'."
+        }
+    }
+}
+
+function Assert-SelfTestPass {
+    param(
+        [string] $Name,
+        [string] $EnvironmentName,
+        [string] $FilePath
+    )
+
+    Assert-SelfTestValidation `
+        -Name $Name `
+        -EnvironmentName $EnvironmentName `
+        -FilePath $FilePath `
+        -ExpectedExitCode 0
+}
+
+function Assert-SelfTestFailure {
+    param(
+        [string] $Name,
+        [string] $EnvironmentName,
+        [string] $FilePath,
+        [string[]] $ExpectedIssues
+    )
+
+    Assert-SelfTestValidation `
+        -Name $Name `
+        -EnvironmentName $EnvironmentName `
+        -FilePath $FilePath `
+        -ExpectedExitCode 1 `
+        -ExpectedIssues $ExpectedIssues
+}
+
 function Invoke-SelfTest {
     $tempDir = Join-Path $env:TEMP "vertoad-env-selftest"
     New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
@@ -588,16 +824,239 @@ function Invoke-SelfTest {
         ARCHIVE_WRITER = "deterministic"
         ARCHIVE_COLD_QUERY_RUNNER = "fixture"
         BACKUP_S3_ENDPOINT = "http://127.0.0.1:9000"
-    }
-    if ((Invoke-DeploymentEnvValidation -EnvironmentName "local" -FilePath $validLocal) -ne 0) {
-        throw "Self-test expected local env to pass"
-    }
+    } -RemoveKeys @(Get-HostedOnlyRequiredEnvKeys)
+    Assert-SelfTestPass `
+        -Name "local without dedicated withdrawal proof storage" `
+        -EnvironmentName "local" `
+        -FilePath $validLocal
 
     $validStaging = Join-Path $tempDir "staging.env"
     New-SelfTestEnvFile -FilePath $validStaging -Overrides @{}
-    if ((Invoke-DeploymentEnvValidation -EnvironmentName "staging" -FilePath $validStaging) -ne 0) {
-        throw "Self-test expected strict staging env to pass"
+    Assert-SelfTestPass `
+        -Name "staging with AES256 and path-style withdrawal proof storage" `
+        -EnvironmentName "staging" `
+        -FilePath $validStaging
+
+    $validProd = Join-Path $tempDir "prod.env"
+    New-SelfTestEnvFile -FilePath $validProd -Overrides @{
+        APP_ENV = "prod"
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://proof-storage-prod.vertoad.invalid"
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-prod-withdrawal-proofs"
+        WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT = "false"
+        WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION = "aws:kms"
+        WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES = "10485760"
     }
+    Assert-SelfTestPass `
+        -Name "prod with aws:kms and virtual-host-style withdrawal proof storage" `
+        -EnvironmentName "prod" `
+        -FilePath $validProd
+
+    foreach ($proofKey in Get-HostedOnlyRequiredEnvKeys) {
+        $missingProofSetting = Join-Path $tempDir "missing-$($proofKey.ToLowerInvariant().Replace('_', '-')).env"
+        New-SelfTestEnvFile -FilePath $missingProofSetting -Overrides @{} -RemoveKeys @($proofKey)
+        Assert-SelfTestFailure `
+            -Name "missing $proofKey" `
+            -EnvironmentName "staging" `
+            -FilePath $missingProofSetting `
+            -ExpectedIssues @("missing $proofKey")
+    }
+
+    $placeholderProofValues = [ordered]@{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://replace-with-private-storage.invalid"
+        WITHDRAWAL_PROOF_S3_REGION = "replace-with-private-storage-value"
+        WITHDRAWAL_PROOF_S3_BUCKET = "replace-with-private-storage-value"
+        WITHDRAWAL_PROOF_S3_ACCESS_KEY_ID = "replace-with-private-storage-value"
+        WITHDRAWAL_PROOF_S3_SECRET_ACCESS_KEY = "replace-with-private-storage-value"
+    }
+    foreach ($proofKey in $placeholderProofValues.Keys) {
+        $placeholderProofValue = $placeholderProofValues[$proofKey]
+        $placeholderProofSetting = Join-Path $tempDir "placeholder-$($proofKey.ToLowerInvariant().Replace('_', '-')).env"
+        New-SelfTestEnvFile -FilePath $placeholderProofSetting -Overrides @{
+            $proofKey = $placeholderProofValue
+        }
+        Assert-SelfTestFailure `
+            -Name "placeholder $proofKey" `
+            -EnvironmentName "staging" `
+            -FilePath $placeholderProofSetting `
+            -ExpectedIssues @("placeholder-ish $proofKey=$placeholderProofValue")
+    }
+
+    $malformedProofEndpoint = Join-Path $tempDir "malformed-proof-endpoint.env"
+    New-SelfTestEnvFile -FilePath $malformedProofEndpoint -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "not-a-storage-url"
+    }
+    Assert-SelfTestFailure `
+        -Name "malformed withdrawal proof endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $malformedProofEndpoint `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_ENDPOINT must be an absolute HTTP(S) URL")
+
+    $restrictedProofEndpointCases = @(
+        @{
+            Name = "credentialed"
+            Value = "https://operator:secret@proof-storage-staging.vertoad.invalid"
+        },
+        @{
+            Name = "query"
+            Value = "https://proof-storage-staging.vertoad.invalid?mode=private"
+        },
+        @{
+            Name = "fragment"
+            Value = "https://proof-storage-staging.vertoad.invalid#private"
+        }
+    )
+    foreach ($endpointCase in $restrictedProofEndpointCases) {
+        $restrictedProofEndpoint = Join-Path $tempDir "$($endpointCase.Name)-proof-endpoint.env"
+        New-SelfTestEnvFile -FilePath $restrictedProofEndpoint -Overrides @{
+            WITHDRAWAL_PROOF_S3_ENDPOINT = $endpointCase.Value
+        }
+        Assert-SelfTestFailure `
+            -Name "$($endpointCase.Name) withdrawal proof endpoint" `
+            -EnvironmentName "staging" `
+            -FilePath $restrictedProofEndpoint `
+            -ExpectedIssues @("WITHDRAWAL_PROOF_S3_ENDPOINT must not contain credentials, a query, or a fragment")
+    }
+
+    $insecureProofEndpoint = Join-Path $tempDir "insecure-proof-endpoint.env"
+    New-SelfTestEnvFile -FilePath $insecureProofEndpoint -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "http://proof-storage-staging.vertoad.invalid"
+    }
+    Assert-SelfTestFailure `
+        -Name "insecure withdrawal proof endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $insecureProofEndpoint `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_ENDPOINT must use HTTPS outside local")
+
+    $invalidProofPathStyle = Join-Path $tempDir "invalid-proof-path-style.env"
+    New-SelfTestEnvFile -FilePath $invalidProofPathStyle -Overrides @{
+        WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT = "sometimes"
+    }
+    Assert-SelfTestFailure `
+        -Name "invalid withdrawal proof path-style flag" `
+        -EnvironmentName "staging" `
+        -FilePath $invalidProofPathStyle `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT must be true or false")
+
+    $invalidProofSse = Join-Path $tempDir "invalid-proof-sse.env"
+    New-SelfTestEnvFile -FilePath $invalidProofSse -Overrides @{
+        WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION = "none"
+    }
+    Assert-SelfTestFailure `
+        -Name "invalid withdrawal proof SSE" `
+        -EnvironmentName "staging" `
+        -FilePath $invalidProofSse `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION must be AES256 or aws:kms")
+
+    $nonIntegerProofMaxBytes = Join-Path $tempDir "non-integer-proof-max-bytes.env"
+    New-SelfTestEnvFile -FilePath $nonIntegerProofMaxBytes -Overrides @{
+        WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES = "10MiB"
+    }
+    Assert-SelfTestFailure `
+        -Name "non-integer withdrawal proof inspect limit" `
+        -EnvironmentName "staging" `
+        -FilePath $nonIntegerProofMaxBytes `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES must be an integer")
+
+    $overflowProofMaxBytes = Join-Path $tempDir "overflow-proof-max-bytes.env"
+    New-SelfTestEnvFile -FilePath $overflowProofMaxBytes -Overrides @{
+        WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES = "999999999999999999999999"
+    }
+    Assert-SelfTestFailure `
+        -Name "overflowing withdrawal proof inspect limit" `
+        -EnvironmentName "staging" `
+        -FilePath $overflowProofMaxBytes `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES must be an integer")
+
+    foreach ($invalidProofMaxBytes in @("10485759", "104857600")) {
+        $mismatchedProofMaxBytes = Join-Path $tempDir "mismatched-proof-max-$invalidProofMaxBytes.env"
+        New-SelfTestEnvFile -FilePath $mismatchedProofMaxBytes -Overrides @{
+            WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES = $invalidProofMaxBytes
+        }
+        Assert-SelfTestFailure `
+            -Name "mismatched withdrawal proof inspect limit $invalidProofMaxBytes" `
+            -EnvironmentName "staging" `
+            -FilePath $mismatchedProofMaxBytes `
+            -ExpectedIssues @("WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES must equal 10485760 bytes")
+    }
+
+    $sharedAssetProofStorage = Join-Path $tempDir "shared-asset-proof-storage.env"
+    New-SelfTestEnvFile -FilePath $sharedAssetProofStorage -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "HTTPS://R2-STAGING.VERTOAD.INVALID/"
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-assets"
+    }
+    Assert-SelfTestFailure `
+        -Name "withdrawal proof storage overlapping public assets" `
+        -EnvironmentName "staging" `
+        -FilePath $sharedAssetProofStorage `
+        -ExpectedIssues @("withdrawal proof storage must use a bucket isolated from public asset storage")
+
+    $normalizedSharedAssetProofStorage = Join-Path $tempDir "normalized-shared-asset-proof-storage.env"
+    New-SelfTestEnvFile -FilePath $normalizedSharedAssetProofStorage -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://r2-staging.vertoad.invalid:443/"
+        WITHDRAWAL_PROOF_S3_BUCKET = "VERTOAD-STAGING-ASSETS"
+    }
+    Assert-SelfTestFailure `
+        -Name "normalized withdrawal proof storage overlapping public assets" `
+        -EnvironmentName "staging" `
+        -FilePath $normalizedSharedAssetProofStorage `
+        -ExpectedIssues @("withdrawal proof storage must use a bucket isolated from public asset storage")
+
+    $sharedBackupProofStorage = Join-Path $tempDir "shared-backup-proof-storage.env"
+    New-SelfTestEnvFile -FilePath $sharedBackupProofStorage -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "HTTPS://BACKUP-STAGING.VERTOAD.INVALID/"
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-backups"
+    }
+    Assert-SelfTestFailure `
+        -Name "withdrawal proof storage overlapping backup target" `
+        -EnvironmentName "staging" `
+        -FilePath $sharedBackupProofStorage `
+        -ExpectedIssues @("withdrawal proof storage must use a bucket isolated from backup target storage")
+
+    $sharedEndpointDistinctProofBucket = Join-Path $tempDir "shared-endpoint-distinct-proof-bucket.env"
+    New-SelfTestEnvFile -FilePath $sharedEndpointDistinctProofBucket -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://r2-staging.vertoad.invalid/"
+    }
+    Assert-SelfTestPass `
+        -Name "shared public endpoint with distinct withdrawal proof bucket" `
+        -EnvironmentName "staging" `
+        -FilePath $sharedEndpointDistinctProofBucket
+
+    $distinctPortSharedAssetBucket = Join-Path $tempDir "distinct-port-shared-asset-bucket.env"
+    New-SelfTestEnvFile -FilePath $distinctPortSharedAssetBucket -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://r2-staging.vertoad.invalid:9443/"
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-assets"
+    }
+    Assert-SelfTestPass `
+        -Name "shared public bucket on distinct withdrawal proof port" `
+        -EnvironmentName "staging" `
+        -FilePath $distinctPortSharedAssetBucket
+
+    $sharedBackupEndpointDistinctProofBucket = Join-Path $tempDir "shared-backup-endpoint-distinct-proof-bucket.env"
+    New-SelfTestEnvFile -FilePath $sharedBackupEndpointDistinctProofBucket -Overrides @{
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://backup-staging.vertoad.invalid/"
+    }
+    Assert-SelfTestPass `
+        -Name "shared backup endpoint with distinct withdrawal proof bucket" `
+        -EnvironmentName "staging" `
+        -FilePath $sharedBackupEndpointDistinctProofBucket
+
+    $sharedAssetBucketDistinctProofEndpoint = Join-Path $tempDir "shared-asset-bucket-distinct-proof-endpoint.env"
+    New-SelfTestEnvFile -FilePath $sharedAssetBucketDistinctProofEndpoint -Overrides @{
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-assets"
+    }
+    Assert-SelfTestPass `
+        -Name "shared public bucket name on distinct withdrawal proof endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $sharedAssetBucketDistinctProofEndpoint
+
+    $sharedBackupBucketDistinctProofEndpoint = Join-Path $tempDir "shared-backup-bucket-distinct-proof-endpoint.env"
+    New-SelfTestEnvFile -FilePath $sharedBackupBucketDistinctProofEndpoint -Overrides @{
+        WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-backups"
+    }
+    Assert-SelfTestPass `
+        -Name "shared backup bucket name on distinct withdrawal proof endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $sharedBackupBucketDistinctProofEndpoint
 
     $sharedBackupStaging = Join-Path $tempDir "shared-backup-staging.env"
     New-SelfTestEnvFile -FilePath $sharedBackupStaging -Overrides @{

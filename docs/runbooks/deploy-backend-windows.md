@@ -26,6 +26,8 @@ The host must also provide `mysqldump.exe` and `mysql.exe` at the configured
 `BACKUP_MYSQL_DUMP_BINARY` and `BACKUP_MYSQL_RESTORE_BINARY` paths. Configure a
 dedicated HTTPS `BACKUP_S3_*` target and writable `BACKUP_TEMP_DIR`; see
 [Backup And Restore](backup-restore.md). Production restore must remain disabled.
+Also configure a dedicated private HTTPS `WITHDRAWAL_PROOF_S3_*` bucket with
+SSE enabled. It must not reuse the public asset bucket or backup target.
 
 ## Deploy
 
