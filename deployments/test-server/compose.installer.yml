@@ -1,0 +1,10 @@
+services:
+  backend:
+    # The installer atomically replaces the external env file. The normal
+    # staging service remains read-only; this override is used only while the
+    # protected /install flow is being completed.
+    volumes:
+      - type: bind
+        source: ${VERTOAD_ENV_DIR:?VERTOAD_ENV_DIR is required}
+        target: /run/secrets
+        read_only: false

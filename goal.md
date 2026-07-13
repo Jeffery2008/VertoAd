@@ -39,7 +39,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - Cloudflare Pages 托管，按分支自动部署。
 - **后端**
   - PHP 8.4.22 + Slim 4。
-  - Apache 2.4 on Windows Server 2012。
+- staging/prod 后端使用 Debian 12 + 宝塔面板管理的 Apache 2.4 与 PHP-FPM；Apache 只服务 `backend/public`，代码目录通过 Git remote 拉取目标分支。
   - Doctrine DBAL + Repository。
   - Phinx 管理数据库迁移。
   - Composer 提交 `composer.lock`，服务器用 `composer install --no-dev`。
@@ -57,6 +57,7 @@ VertoAD 是一个三端完整的广告联盟/广告投放平台，固定品牌�
   - 素材上传采用后端签名直传，后端确认后落库。
   - 财务付款凭证使用独立、非公开的 `WITHDRAWAL_PROOF_S3_*` bucket，不得与公开素材 bucket 或 `BACKUP_S3_*` 备份目标重合；staging/prod 强制 HTTPS 和 SSE，`WITHDRAWAL_PROOF_S3_MAX_INSPECT_BYTES` 必须与 API/数据库的 10 MiB 上限一致。确认接口只接收 `proof_id`，后端通过私有 S3 API 校验对象 key、MIME、大小、魔数和实际 SSE 元数据并计算权威 SHA-256，不能信任客户端提交的对象元数据或 checksum。
   - Cloudflare R2 官方支持 `aws-sdk-php` 和 presigned URL：<https://developers.cloudflare.com/r2/examples/aws/aws-sdk-php/>
+  - R2 的 S3 API 不实现 AWS SSE-S3 头，但 R2 会自动以 AES-256-GCM 加密所有对象；使用 `R2-AES256` 时只允许 HTTPS account endpoint，并将官方 provider-managed encryption 作为 readiness evidence。AWS/MinIO 等其他 provider 继续使用 `AES256`/`aws:kms` 并校验实际 SSE 元数据。
 - **网络**
   - 前端、API、广告投放、SDK、素材访问都走 Cloudflare 代理。
   - 后端通过 Cloudflare 真实 IP 头解析访客 IP，参考 `CF-Connecting-IP`：<https://developers.cloudflare.com/fundamentals/reference/http-headers/>
@@ -498,8 +499,10 @@ AI 审核：
 
 初始化：
 
-- 第一个超级管理员通过 SQL 初始化脚本导入。
-- 初始化脚本同时写入基础角色、权限码、默认业务配置、OAuth 初始 client、系统配置版本。
+- 全新环境通过受保护的 `/install` 网页初始化；远程安装强制 HTTPS、同源 CSRF 和至少 32 字符的高熵 `INSTALL_TOKEN`，本机 loopback 可免远程 token。
+- `VERTOAD_ENV_FILE` 指向 Git checkout 外的绝对 secret 文件；API、Phinx 和 installer 必须读取同一文件，installer 成功时原子回写生成的应用/OAuth/Cron/Webhook 密钥并清空 `INSTALL_TOKEN`。
+- installer 同时执行 Phinx migration，写入第一个超级管理员、基础角色、权限码、默认业务配置、无 client secret 的一方 SPA public OAuth 初始 client（Authorization Code + S256 PKCE + refresh rotation）、系统配置版本，并创建 `storage/install.lock` 永久禁用安装入口。
+- 首次安装前使用部署校验器的 `-InstallerBootstrap` 模式验证 `APP_ENV` 和强安装 token；安装完成并补齐 Redis、S3、Turnstile 等运行配置后，必须通过完整 staging/prod 严格校验和健康检查。
 
 备份恢复：
 
@@ -510,10 +513,10 @@ AI 审核：
 - 备份和恢复操作写审计日志。
 - 当前后端已实现持久化 `operation_backup_jobs`、乐观并发 claim、同一源备份仅一个 active restore、受保护的 `backup-create`/`backup-restore` Cron job，以及查询、创建、详情、staging-only 恢复四个 Operations API；所有接口使用统一 envelope、细粒度平台权限并纳入 OpenAPI 3.1 契约。
 - MySQL 备份 runner 通过参数数组直接启动 `mysqldump`/`mysql`，不经过 shell，密码只通过子进程 `MYSQL_PWD` 注入；恢复环境在 API 和 executor 双重校验，生产环境默认并必须禁用恢复。
-- 关键对象通过稳定 source registry 管理：`assets` 和 `archive` 读取主 `S3_*` 存储，`withdrawal_proofs` 读取独立私有 `WITHDRAWAL_PROOF_S3_*` 存储；只备份 creative、`verified` payment proof 和 `completed` Parquet 分区。备份目标使用独立 `BACKUP_S3_*` S3-compatible/MinIO 配置，不得与任一 source endpoint + bucket 重合；staging/prod 强制 HTTPS，目标对象使用 SSE，默认 `AES256`。
+- 关键对象通过稳定 source registry 管理：`assets` 和 `archive` 读取主 `S3_*` 存储，`withdrawal_proofs` 读取独立私有 `WITHDRAWAL_PROOF_S3_*` 存储；只备份 creative、`verified` payment proof 和 `completed` Parquet 分区。备份目标使用独立 `BACKUP_S3_*` S3-compatible/MinIO 配置，不得与任一 source endpoint + bucket 重合；staging/prod 强制 HTTPS，目标对象使用 `AES256`/`aws:kms` 的实际 provider SSE 元数据，或使用 Cloudflare R2 的 `R2-AES256` provider-managed at-rest evidence。
 - source 与 BACKUP target 可以跨 endpoint/provider；executor 禁止依赖 S3 `CopyObject`，必须经 `BACKUP_TEMP_DIR` 的 job-scoped 临时文件下载、校验、上传并在成功或失败后清理，恢复时按原 source 和 MIME 写回。
 - 数据库保存可信 `manifest_sha256`；manifest 使用 `vertoad-backup-manifest-v2`，每个对象固定记录 `source_storage`、`source_key`、`target_key`、`content_type`、`bytes`、`sha256`。恢复前严格校验 schema/identity、可信 job metadata、source/target key 唯一性、MIME 格式、总字节数及实际对象/临时文件的精确 bytes + SHA-256，恢复写回后再次校验；同大小 manifest 或对象篡改必须拒绝。
-- 恢复完成后写入 `vertoad-restore-evidence-v1` evidence，保留源备份、可信 manifest 哈希、MySQL 哈希、恢复对象数、操作者、原因和完成时间；Operations summary 从持久化 job 动态派生最近备份与演练证据。每次 staging 演练必须留存真实 source/target endpoint 的 job、manifest、SSE、逐 source 恢复校验及应用 smoke evidence；内存测试不能替代 hosted MinIO/S3-compatible rehearsal，未实际执行并留证时不得声称完成。
+- 恢复完成后写入 `vertoad-restore-evidence-v1` evidence，保留源备份、可信 manifest 哈希、MySQL 哈希、恢复对象数、操作者、原因和完成时间；Operations summary 从持久化 job 动态派生最近备份与演练证据。每次 staging 演练必须留存真实 source/target endpoint 的 job、manifest、provider SSE 或 R2 managed AES-256 evidence、逐 source 恢复校验及应用 smoke evidence；内存测试不能替代 hosted MinIO/S3-compatible/R2 rehearsal，未实际执行并留证时不得声称完成。
 
 部署：
 
@@ -571,7 +574,7 @@ AI 审核：
 
 默认假设：
 
-- PHP 8.4.22 + Apache 2.4 + MySQL 8 在 Windows Server 2012 上由部署环境保证可运行。
+- PHP 8.4.22 + Apache 2.4 + MySQL 8 在 Debian 12/宝塔部署环境中由部署配置保证可运行。
 - Redis 公网端口只使用强密码，不启用 IP 白名单或 TLS；这是高风险选择，方案中必须至少要求超长随机密码、禁用危险命令、独立账号/前缀、失败告警。
 - 日志原样记录是高风险选择，因此完整日志只给超级管理员，并通过权限、审计和访问记录控制。
 - 不做任意 HTML/JS 广告上传。

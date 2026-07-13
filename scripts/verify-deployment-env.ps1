@@ -2,6 +2,7 @@ param(
     [ValidateSet("local", "staging", "prod")]
     [string] $Env,
     [string] $Path,
+    [switch] $InstallerBootstrap,
     [switch] $SelfTest
 )
 
@@ -119,7 +120,8 @@ function Test-ValueAllowedForEnv {
         "ARCHIVE_TEMP_DIR",
         "BACKUP_TEMP_DIR",
         "BACKUP_MYSQL_DUMP_BINARY",
-        "BACKUP_MYSQL_RESTORE_BINARY"
+        "BACKUP_MYSQL_RESTORE_BINARY",
+        "CRON_ASSET_SNAPSHOT_FFMPEG_BINARY"
     )) {
         return $true
     }
@@ -165,6 +167,46 @@ function Get-PublicBaseUrlIssue {
     return $null
 }
 
+function Get-CorsAllowedOriginsIssue {
+    param(
+        [string] $Value,
+        [string] $EnvironmentName
+    )
+
+    $trimmed = $Value.Trim().Trim('"').Trim("'")
+    if ([string]::IsNullOrWhiteSpace($trimmed)) {
+        return "CORS_ALLOWED_ORIGINS must not be empty"
+    }
+
+    foreach ($rawOrigin in $trimmed.Split(',')) {
+        $origin = $rawOrigin.Trim()
+        if ([string]::IsNullOrWhiteSpace($origin)) {
+            return "CORS_ALLOWED_ORIGINS must not contain empty origins"
+        }
+
+        [Uri] $uri = $null
+        if ($origin -eq "null" -or
+            $origin.Contains("*") -or
+            $origin.Contains("\") -or
+            $origin -match '\s' -or
+            -not [Uri]::TryCreate($origin, [UriKind]::Absolute, [ref] $uri) -or
+            $uri.Scheme -notin @("http", "https") -or
+            [string]::IsNullOrWhiteSpace($uri.Host) -or
+            -not [string]::IsNullOrEmpty($uri.UserInfo) -or
+            -not [string]::IsNullOrEmpty($uri.Query) -or
+            -not [string]::IsNullOrEmpty($uri.Fragment) -or
+            $uri.AbsolutePath -notin @("", "/")) {
+            return "CORS_ALLOWED_ORIGINS must contain only comma-separated HTTP(S) origins without wildcards, credentials, paths, queries, or fragments"
+        }
+
+        if ($EnvironmentName -ne "local" -and $uri.Scheme -ne "https") {
+            return "CORS_ALLOWED_ORIGINS entries must use HTTPS outside local"
+        }
+    }
+
+    return $null
+}
+
 function Get-S3EndpointIssue {
     param(
         [string] $Key,
@@ -191,6 +233,19 @@ function Get-S3EndpointIssue {
     }
 
     return $null
+}
+
+function Test-CloudflareR2AccountEndpoint {
+    param([string] $Value)
+
+    $trimmed = $Value.Trim().Trim('"').Trim("'")
+    [Uri] $uri = $null
+    return [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref] $uri) -and
+        $uri.Scheme -eq "https" -and
+        $uri.Host.ToLowerInvariant().EndsWith(".r2.cloudflarestorage.com") -and
+        [string]::IsNullOrEmpty($uri.UserInfo) -and
+        [string]::IsNullOrEmpty($uri.Query) -and
+        [string]::IsNullOrEmpty($uri.Fragment)
 }
 
 function Get-NormalizedS3Endpoint {
@@ -273,10 +328,15 @@ function Get-RequiredEnvKeys {
         "CRON_AI_REVIEW_BATCH_SIZE",
         "CRON_CONFIG_CACHE_TTL_SECONDS",
         "CRON_EXPIRED_TOKEN_RETENTION_SECONDS",
+        "CRON_ASSET_SNAPSHOT_BATCH_SIZE",
+        "CRON_ASSET_SNAPSHOT_LEASE_SECONDS",
+        "CRON_ASSET_SNAPSHOT_MAX_ATTEMPTS",
+        "CRON_ASSET_SNAPSHOT_RETRY_BACKOFF_SECONDS",
+        "CRON_ASSET_SNAPSHOT_FFMPEG_BINARY",
+        "CRON_ASSET_SNAPSHOT_FFMPEG_TIMEOUT_SECONDS",
         "CRON_PARTITION_MAINTENANCE_LOOKAHEAD_MONTHS",
         "OAUTH_PRIVATE_KEY_PATH",
         "OAUTH_PUBLIC_KEY_PATH",
-        "OAUTH_PRIVATE_KEY_PASSPHRASE",
         "OAUTH_ENCRYPTION_KEY",
         "OAUTH_AUTHORIZATION_URL",
         "OAUTH_TOKEN_URL",
@@ -295,6 +355,8 @@ function Get-RequiredEnvKeys {
         "S3_SECRET_ACCESS_KEY",
         "S3_PATH_STYLE_ENDPOINT",
         "R2_PUBLIC_BASE_URL",
+        "ASSET_S3_MAX_READ_BYTES",
+        "ASSET_S3_SNAPSHOT_CACHE_CONTROL",
         "BACKUP_BASE_OBJECT_KEY",
         "BACKUP_TEMP_DIR",
         "BACKUP_MYSQL_DUMP_BINARY",
@@ -332,6 +394,7 @@ function Get-LocalOnlyRequiredEnvKeys {
 
 function Get-HostedOnlyRequiredEnvKeys {
     return @(
+        "CORS_ALLOWED_ORIGINS",
         "WITHDRAWAL_PROOF_S3_ENDPOINT",
         "WITHDRAWAL_PROOF_S3_REGION",
         "WITHDRAWAL_PROOF_S3_BUCKET",
@@ -348,6 +411,7 @@ function Get-StrictEnvKeys {
         "APP_KEY",
         "SDK_PUBLIC_BASE_URL",
         "ADS_PUBLIC_BASE_URL",
+        "CORS_ALLOWED_ORIGINS",
         "DB_HOST",
         "DB_PORT",
         "DB_DATABASE",
@@ -360,7 +424,6 @@ function Get-StrictEnvKeys {
         "CRON_API_TOKEN",
         "OAUTH_PRIVATE_KEY_PATH",
         "OAUTH_PUBLIC_KEY_PATH",
-        "OAUTH_PRIVATE_KEY_PASSPHRASE",
         "OAUTH_ENCRYPTION_KEY",
         "TURNSTILE_SITE_KEY",
         "TURNSTILE_SECRET_KEY",
@@ -413,17 +476,23 @@ function Invoke-DeploymentEnvValidation {
         [string] $EnvironmentName,
         [string] $FilePath,
         [System.Collections.Generic.List[string]] $IssueSink = $null,
+        [switch] $InstallerBootstrap,
         [switch] $Quiet
     )
 
     $entries = Get-EnvFileEntries -FilePath $FilePath
     $issues = New-Object System.Collections.Generic.List[string]
-    $requiredKeys = @(Get-RequiredEnvKeys)
-
-    if ($EnvironmentName -eq "local") {
-        $requiredKeys += @(Get-LocalOnlyRequiredEnvKeys)
+    $requiredKeys = if ($InstallerBootstrap) {
+        @("APP_ENV", "INSTALL_TOKEN")
     }
     else {
+        @(Get-RequiredEnvKeys)
+    }
+
+    if (-not $InstallerBootstrap -and $EnvironmentName -eq "local") {
+        $requiredKeys += @(Get-LocalOnlyRequiredEnvKeys)
+    }
+    elseif (-not $InstallerBootstrap) {
         $requiredKeys += @(Get-HostedOnlyRequiredEnvKeys)
     }
 
@@ -435,6 +504,18 @@ function Invoke-DeploymentEnvValidation {
 
     if ($entries.ContainsKey("APP_ENV") -and $entries["APP_ENV"] -ne $EnvironmentName) {
         $issues.Add("APP_ENV is '$($entries["APP_ENV"])', expected '$EnvironmentName'") | Out-Null
+    }
+
+    if ($InstallerBootstrap -and $entries.ContainsKey("INSTALL_TOKEN")) {
+        $installToken = $entries["INSTALL_TOKEN"].Trim().Trim('"').Trim("'")
+        $uniqueCharacters = @($installToken.ToCharArray() | Select-Object -Unique).Count
+        if ((Test-PlaceholderLike -Value $installToken) -or $installToken.Length -lt 32 -or $uniqueCharacters -lt 12) {
+            $issues.Add("INSTALL_TOKEN must contain at least 32 characters and 12 distinct characters for installer bootstrap") | Out-Null
+        }
+    }
+
+    if (-not $InstallerBootstrap -and $entries.ContainsKey("OAUTH_PRIVATE_KEY_PASSPHRASE")) {
+        $issues.Add("unsupported OAUTH_PRIVATE_KEY_PASSPHRASE; VertoAD uses an unencrypted installer-managed OAuth private key") | Out-Null
     }
 
     $deprecatedPublicUrlKeys = [ordered]@{
@@ -458,6 +539,73 @@ function Invoke-DeploymentEnvValidation {
         }
     }
 
+    if ($entries.ContainsKey("CORS_ALLOWED_ORIGINS")) {
+        $issue = Get-CorsAllowedOriginsIssue `
+            -Value $entries["CORS_ALLOWED_ORIGINS"] `
+            -EnvironmentName $EnvironmentName
+        if ($null -ne $issue) {
+            $issues.Add($issue) | Out-Null
+        }
+    }
+
+    if ($entries.ContainsKey("S3_ENDPOINT")) {
+        $issue = Get-S3EndpointIssue `
+            -Key "S3_ENDPOINT" `
+            -Value $entries["S3_ENDPOINT"] `
+            -EnvironmentName $EnvironmentName
+        if ($null -ne $issue) {
+            $issues.Add($issue) | Out-Null
+        }
+    }
+
+    if ($entries.ContainsKey("ASSET_S3_MAX_READ_BYTES")) {
+        $rawMaxReadBytes = $entries["ASSET_S3_MAX_READ_BYTES"].Trim().Trim('"').Trim("'")
+        [int64] $maxReadBytes = 0
+        if ($rawMaxReadBytes -notmatch '^\d+$' -or -not [int64]::TryParse($rawMaxReadBytes, [ref] $maxReadBytes)) {
+            $issues.Add("ASSET_S3_MAX_READ_BYTES must be an integer") | Out-Null
+        }
+        elseif ($maxReadBytes -lt 209715200) {
+            $issues.Add("ASSET_S3_MAX_READ_BYTES must be at least 209715200 bytes") | Out-Null
+        }
+    }
+
+    if ($entries.ContainsKey("ASSET_S3_SNAPSHOT_CACHE_CONTROL") -and
+        [string]::IsNullOrWhiteSpace($entries["ASSET_S3_SNAPSHOT_CACHE_CONTROL"].Trim().Trim('"').Trim("'"))) {
+        $issues.Add("ASSET_S3_SNAPSHOT_CACHE_CONTROL must not be empty") | Out-Null
+    }
+
+    if ($entries.ContainsKey("ASSET_S3_SERVER_SIDE_ENCRYPTION")) {
+        $assetSse = $entries["ASSET_S3_SERVER_SIDE_ENCRYPTION"].Trim().Trim('"').Trim("'")
+        if (-not [string]::IsNullOrWhiteSpace($assetSse) -and $assetSse -cnotin @("AES256", "aws:kms", "R2-AES256")) {
+            $issues.Add("ASSET_S3_SERVER_SIDE_ENCRYPTION must be empty, AES256, aws:kms, or R2-AES256") | Out-Null
+        }
+        elseif ($assetSse -ceq "R2-AES256" -and
+            (-not $entries.ContainsKey("S3_ENDPOINT") -or
+             -not (Test-CloudflareR2AccountEndpoint -Value $entries["S3_ENDPOINT"]))) {
+            $issues.Add("ASSET_S3_SERVER_SIDE_ENCRYPTION R2-AES256 requires a Cloudflare R2 account endpoint") | Out-Null
+        }
+    }
+
+    foreach ($key in @(
+        "CRON_ASSET_SNAPSHOT_BATCH_SIZE",
+        "CRON_ASSET_SNAPSHOT_LEASE_SECONDS",
+        "CRON_ASSET_SNAPSHOT_MAX_ATTEMPTS",
+        "CRON_ASSET_SNAPSHOT_RETRY_BACKOFF_SECONDS",
+        "CRON_ASSET_SNAPSHOT_FFMPEG_TIMEOUT_SECONDS"
+    )) {
+        if (-not $entries.ContainsKey($key)) {
+            continue
+        }
+
+        $rawPositiveInteger = $entries[$key].Trim().Trim('"').Trim("'")
+        [int64] $positiveInteger = 0
+        if ($rawPositiveInteger -notmatch '^\d+$' -or
+            -not [int64]::TryParse($rawPositiveInteger, [ref] $positiveInteger) -or
+            $positiveInteger -le 0) {
+            $issues.Add("$key must be a positive integer") | Out-Null
+        }
+    }
+
     if ($EnvironmentName -ne "local") {
         if ($entries.ContainsKey("WITHDRAWAL_PROOF_S3_ENDPOINT")) {
             $issue = Get-S3EndpointIssue `
@@ -478,8 +626,13 @@ function Invoke-DeploymentEnvValidation {
 
         if ($entries.ContainsKey("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION")) {
             $serverSideEncryption = $entries["WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION"].Trim().Trim('"').Trim("'")
-            if ($serverSideEncryption -cnotin @("AES256", "aws:kms")) {
-                $issues.Add("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION must be AES256 or aws:kms") | Out-Null
+            if ($serverSideEncryption -cnotin @("AES256", "aws:kms", "R2-AES256")) {
+                $issues.Add("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION must be AES256, aws:kms, or R2-AES256") | Out-Null
+            }
+            elseif ($serverSideEncryption -ceq "R2-AES256" -and
+                (-not $entries.ContainsKey("WITHDRAWAL_PROOF_S3_ENDPOINT") -or
+                 -not (Test-CloudflareR2AccountEndpoint -Value $entries["WITHDRAWAL_PROOF_S3_ENDPOINT"]))) {
+                $issues.Add("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION R2-AES256 requires a Cloudflare R2 account endpoint") | Out-Null
             }
         }
 
@@ -530,9 +683,16 @@ function Invoke-DeploymentEnvValidation {
         }
     }
 
-    if ($entries.ContainsKey("BACKUP_S3_SERVER_SIDE_ENCRYPTION") -and
-        $entries["BACKUP_S3_SERVER_SIDE_ENCRYPTION"] -notin @("AES256", "aws:kms")) {
-        $issues.Add("BACKUP_S3_SERVER_SIDE_ENCRYPTION must be AES256 or aws:kms") | Out-Null
+    if ($entries.ContainsKey("BACKUP_S3_SERVER_SIDE_ENCRYPTION")) {
+        $backupSse = $entries["BACKUP_S3_SERVER_SIDE_ENCRYPTION"].Trim().Trim('"').Trim("'")
+        if ($backupSse -cnotin @("AES256", "aws:kms", "R2-AES256")) {
+            $issues.Add("BACKUP_S3_SERVER_SIDE_ENCRYPTION must be AES256, aws:kms, or R2-AES256") | Out-Null
+        }
+        elseif ($backupSse -ceq "R2-AES256" -and
+            (-not $entries.ContainsKey("BACKUP_S3_ENDPOINT") -or
+             -not (Test-CloudflareR2AccountEndpoint -Value $entries["BACKUP_S3_ENDPOINT"]))) {
+            $issues.Add("BACKUP_S3_SERVER_SIDE_ENCRYPTION R2-AES256 requires a Cloudflare R2 account endpoint") | Out-Null
+        }
     }
 
     if ($entries.ContainsKey("BACKUP_COMMAND_TIMEOUT_SECONDS") -and
@@ -636,6 +796,7 @@ function New-SelfTestEnvFile {
         SDK_PUBLIC_BASE_URL = "https://staging-sdk.vertoad.internal"
         ADS_PUBLIC_BASE_URL = "https://staging-ads.vertoad.internal"
         ASSETS_URL = "https://assets-staging.vertoad.internal"
+        CORS_ALLOWED_ORIGINS = "https://staging-app.vertoad.internal, https://staging-docs.vertoad.internal/"
         DB_DRIVER = "pdo_mysql"
         DB_HOST = "mysql-staging.internal"
         DB_PORT = "3306"
@@ -664,10 +825,15 @@ function New-SelfTestEnvFile {
         CRON_AI_REVIEW_BATCH_SIZE = "50"
         CRON_CONFIG_CACHE_TTL_SECONDS = "300"
         CRON_EXPIRED_TOKEN_RETENTION_SECONDS = "86400"
+        CRON_ASSET_SNAPSHOT_BATCH_SIZE = "25"
+        CRON_ASSET_SNAPSHOT_LEASE_SECONDS = "300"
+        CRON_ASSET_SNAPSHOT_MAX_ATTEMPTS = "3"
+        CRON_ASSET_SNAPSHOT_RETRY_BACKOFF_SECONDS = "300"
+        CRON_ASSET_SNAPSHOT_FFMPEG_BINARY = "C:\tools\ffmpeg\bin\ffmpeg.exe"
+        CRON_ASSET_SNAPSHOT_FFMPEG_TIMEOUT_SECONDS = "30"
         CRON_PARTITION_MAINTENANCE_LOOKAHEAD_MONTHS = "3"
         OAUTH_PRIVATE_KEY_PATH = "C:\vertoad\oauth\private.key"
         OAUTH_PUBLIC_KEY_PATH = "C:\vertoad\oauth\public.key"
-        OAUTH_PRIVATE_KEY_PASSPHRASE = "staging-oauth-private-key-passphrase"
         OAUTH_ENCRYPTION_KEY = "staging-oauth-encryption-key-32"
         OAUTH_AUTHORIZATION_URL = "https://staging-api.vertoad.internal/oauth/authorize"
         OAUTH_TOKEN_URL = "https://staging-api.vertoad.internal/oauth/token"
@@ -686,6 +852,9 @@ function New-SelfTestEnvFile {
         S3_SECRET_ACCESS_KEY = "staging-s3-secret-key"
         S3_PATH_STYLE_ENDPOINT = "true"
         R2_PUBLIC_BASE_URL = "https://assets-staging.vertoad.internal"
+        ASSET_S3_MAX_READ_BYTES = "262144000"
+        ASSET_S3_SNAPSHOT_CACHE_CONTROL = "public, max-age=31536000, immutable"
+        ASSET_S3_SERVER_SIDE_ENCRYPTION = ""
         WITHDRAWAL_PROOF_S3_ENDPOINT = "https://proof-storage-staging.vertoad.invalid"
         WITHDRAWAL_PROOF_S3_REGION = "us-east-1"
         WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-staging-withdrawal-proofs"
@@ -796,8 +965,14 @@ function Assert-SelfTestFailure {
 }
 
 function Invoke-SelfTest {
-    $tempDir = Join-Path $env:TEMP "vertoad-env-selftest"
+    $tempDir = Join-Path $env:TEMP ("vertoad-env-selftest-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+
+    $checkedInLocalTemplate = Join-Path (Split-Path -Parent $PSScriptRoot) "deployments\local.example.env"
+    Assert-SelfTestPass `
+        -Name "checked-in local deployment template" `
+        -EnvironmentName "local" `
+        -FilePath $checkedInLocalTemplate
 
     $validLocal = Join-Path $tempDir "local.env"
     New-SelfTestEnvFile -FilePath $validLocal -Overrides @{
@@ -820,13 +995,12 @@ function Invoke-SelfTest {
         MYSQL_USER = "vertoad"
         MYSQL_PASSWORD = "change-me"
         MYSQL_ROOT_PASSWORD = "change-root"
-        OAUTH_PRIVATE_KEY_PASSPHRASE = "replace-with-local-oauth-private-key-passphrase"
         ARCHIVE_WRITER = "deterministic"
         ARCHIVE_COLD_QUERY_RUNNER = "fixture"
         BACKUP_S3_ENDPOINT = "http://127.0.0.1:9000"
     } -RemoveKeys @(Get-HostedOnlyRequiredEnvKeys)
     Assert-SelfTestPass `
-        -Name "local without dedicated withdrawal proof storage" `
+        -Name "local without hosted-only settings" `
         -EnvironmentName "local" `
         -FilePath $validLocal
 
@@ -837,9 +1011,170 @@ function Invoke-SelfTest {
         -EnvironmentName "staging" `
         -FilePath $validStaging
 
+    $emptyCorsOrigins = Join-Path $tempDir "empty-cors-origins.env"
+    New-SelfTestEnvFile -FilePath $emptyCorsOrigins -Overrides @{
+        CORS_ALLOWED_ORIGINS = '""'
+    }
+    Assert-SelfTestFailure `
+        -Name "empty hosted CORS origins" `
+        -EnvironmentName "staging" `
+        -FilePath $emptyCorsOrigins `
+        -ExpectedIssues @("CORS_ALLOWED_ORIGINS must not be empty")
+
+    $emptyCorsOriginEntry = Join-Path $tempDir "empty-cors-origin-entry.env"
+    New-SelfTestEnvFile -FilePath $emptyCorsOriginEntry -Overrides @{
+        CORS_ALLOWED_ORIGINS = "https://staging-app.vertoad.internal,,https://staging-docs.vertoad.internal"
+    }
+    Assert-SelfTestFailure `
+        -Name "empty hosted CORS origin entry" `
+        -EnvironmentName "staging" `
+        -FilePath $emptyCorsOriginEntry `
+        -ExpectedIssues @("CORS_ALLOWED_ORIGINS must not contain empty origins")
+
+    foreach ($invalidCorsOrigins in @(
+        "https://staging-app.vertoad.internal/api",
+        "https://*.vertoad.internal",
+        "https://operator@staging-app.vertoad.internal"
+    )) {
+        $invalidCorsFile = Join-Path $tempDir ("invalid-cors-origins-" + [guid]::NewGuid().ToString("N") + ".env")
+        New-SelfTestEnvFile -FilePath $invalidCorsFile -Overrides @{
+            CORS_ALLOWED_ORIGINS = $invalidCorsOrigins
+        }
+        Assert-SelfTestFailure `
+            -Name "invalid hosted CORS origins $invalidCorsOrigins" `
+            -EnvironmentName "staging" `
+            -FilePath $invalidCorsFile `
+            -ExpectedIssues @("CORS_ALLOWED_ORIGINS must contain only comma-separated HTTP(S) origins without wildcards, credentials, paths, queries, or fragments")
+    }
+
+    $insecureCorsOrigins = Join-Path $tempDir "insecure-cors-origins.env"
+    New-SelfTestEnvFile -FilePath $insecureCorsOrigins -Overrides @{
+        CORS_ALLOWED_ORIGINS = "http://staging-app.vertoad.internal"
+    }
+    Assert-SelfTestFailure `
+        -Name "insecure hosted CORS origins" `
+        -EnvironmentName "staging" `
+        -FilePath $insecureCorsOrigins `
+        -ExpectedIssues @("CORS_ALLOWED_ORIGINS entries must use HTTPS outside local")
+
+    $placeholderCorsOrigins = Join-Path $tempDir "placeholder-cors-origins.env"
+    New-SelfTestEnvFile -FilePath $placeholderCorsOrigins -Overrides @{
+        CORS_ALLOWED_ORIGINS = "https://staging-app.example.com"
+    }
+    Assert-SelfTestFailure `
+        -Name "placeholder hosted CORS origins" `
+        -EnvironmentName "staging" `
+        -FilePath $placeholderCorsOrigins `
+        -ExpectedIssues @("placeholder-ish CORS_ALLOWED_ORIGINS=https://staging-app.example.com")
+
+    $insecureAssetEndpoint = Join-Path $tempDir "insecure-asset-endpoint.env"
+    New-SelfTestEnvFile -FilePath $insecureAssetEndpoint -Overrides @{
+        S3_ENDPOINT = "http://asset-storage-staging.vertoad.invalid"
+    }
+    Assert-SelfTestFailure `
+        -Name "insecure asset S3 endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $insecureAssetEndpoint `
+        -ExpectedIssues @("S3_ENDPOINT must use HTTPS outside local")
+
+    $nonIntegerAssetReadLimit = Join-Path $tempDir "non-integer-asset-read-limit.env"
+    New-SelfTestEnvFile -FilePath $nonIntegerAssetReadLimit -Overrides @{
+        ASSET_S3_MAX_READ_BYTES = "250MiB"
+    }
+    Assert-SelfTestFailure `
+        -Name "non-integer asset read limit" `
+        -EnvironmentName "staging" `
+        -FilePath $nonIntegerAssetReadLimit `
+        -ExpectedIssues @("ASSET_S3_MAX_READ_BYTES must be an integer")
+
+    $overflowingAssetReadLimit = Join-Path $tempDir "overflowing-asset-read-limit.env"
+    New-SelfTestEnvFile -FilePath $overflowingAssetReadLimit -Overrides @{
+        ASSET_S3_MAX_READ_BYTES = "999999999999999999999999"
+    }
+    Assert-SelfTestFailure `
+        -Name "overflowing asset read limit" `
+        -EnvironmentName "staging" `
+        -FilePath $overflowingAssetReadLimit `
+        -ExpectedIssues @("ASSET_S3_MAX_READ_BYTES must be an integer")
+
+    $smallAssetReadLimit = Join-Path $tempDir "small-asset-read-limit.env"
+    New-SelfTestEnvFile -FilePath $smallAssetReadLimit -Overrides @{
+        ASSET_S3_MAX_READ_BYTES = "209715199"
+    }
+    Assert-SelfTestFailure `
+        -Name "undersized asset read limit" `
+        -EnvironmentName "staging" `
+        -FilePath $smallAssetReadLimit `
+        -ExpectedIssues @("ASSET_S3_MAX_READ_BYTES must be at least 209715200 bytes")
+
+    $emptySnapshotCacheControl = Join-Path $tempDir "empty-snapshot-cache-control.env"
+    New-SelfTestEnvFile -FilePath $emptySnapshotCacheControl -Overrides @{
+        ASSET_S3_SNAPSHOT_CACHE_CONTROL = '""'
+    }
+    Assert-SelfTestFailure `
+        -Name "empty snapshot cache control" `
+        -EnvironmentName "staging" `
+        -FilePath $emptySnapshotCacheControl `
+        -ExpectedIssues @("ASSET_S3_SNAPSHOT_CACHE_CONTROL must not be empty")
+
+    $invalidAssetSse = Join-Path $tempDir "invalid-asset-sse.env"
+    New-SelfTestEnvFile -FilePath $invalidAssetSse -Overrides @{
+        ASSET_S3_SERVER_SIDE_ENCRYPTION = "none"
+    }
+    Assert-SelfTestFailure `
+        -Name "invalid asset snapshot SSE" `
+        -EnvironmentName "staging" `
+        -FilePath $invalidAssetSse `
+        -ExpectedIssues @("ASSET_S3_SERVER_SIDE_ENCRYPTION must be empty, AES256, aws:kms, or R2-AES256")
+
+    $invalidAssetR2Endpoint = Join-Path $tempDir "invalid-asset-r2-endpoint.env"
+    New-SelfTestEnvFile -FilePath $invalidAssetR2Endpoint -Overrides @{
+        ASSET_S3_SERVER_SIDE_ENCRYPTION = "R2-AES256"
+    }
+    Assert-SelfTestFailure `
+        -Name "R2 asset encryption on a non-R2 endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $invalidAssetR2Endpoint `
+        -ExpectedIssues @("ASSET_S3_SERVER_SIDE_ENCRYPTION R2-AES256 requires a Cloudflare R2 account endpoint")
+
+    $invalidSnapshotIntegerCases = @(
+        @{ Key = "CRON_ASSET_SNAPSHOT_BATCH_SIZE"; Value = "0" },
+        @{ Key = "CRON_ASSET_SNAPSHOT_LEASE_SECONDS"; Value = "not-a-number" },
+        @{ Key = "CRON_ASSET_SNAPSHOT_MAX_ATTEMPTS"; Value = "999999999999999999999999" },
+        @{ Key = "CRON_ASSET_SNAPSHOT_RETRY_BACKOFF_SECONDS"; Value = "-1" },
+        @{ Key = "CRON_ASSET_SNAPSHOT_FFMPEG_TIMEOUT_SECONDS"; Value = "1.5" }
+    )
+    foreach ($invalidSnapshotInteger in $invalidSnapshotIntegerCases) {
+        $snapshotIntegerFile = Join-Path $tempDir ("invalid-" + $invalidSnapshotInteger.Key.ToLowerInvariant().Replace('_', '-') + ".env")
+        New-SelfTestEnvFile -FilePath $snapshotIntegerFile -Overrides @{
+            $invalidSnapshotInteger.Key = $invalidSnapshotInteger.Value
+        }
+        Assert-SelfTestFailure `
+            -Name "invalid $($invalidSnapshotInteger.Key)" `
+            -EnvironmentName "staging" `
+            -FilePath $snapshotIntegerFile `
+            -ExpectedIssues @("$($invalidSnapshotInteger.Key) must be a positive integer")
+    }
+
+    $validStagingEntries = Get-EnvFileEntries -FilePath $validStaging
+    if ($validStagingEntries.ContainsKey("OAUTH_PRIVATE_KEY_PASSPHRASE")) {
+        throw "Self-test fixture must not declare unsupported OAUTH_PRIVATE_KEY_PASSPHRASE"
+    }
+
+    $unsupportedOauthPassphrase = Join-Path $tempDir "unsupported-oauth-passphrase.env"
+    New-SelfTestEnvFile -FilePath $unsupportedOauthPassphrase -Overrides @{
+        OAUTH_PRIVATE_KEY_PASSPHRASE = "stale-ignored-passphrase"
+    }
+    Assert-SelfTestFailure `
+        -Name "unsupported OAuth private-key passphrase" `
+        -EnvironmentName "staging" `
+        -FilePath $unsupportedOauthPassphrase `
+        -ExpectedIssues @("unsupported OAUTH_PRIVATE_KEY_PASSPHRASE; VertoAD uses an unencrypted installer-managed OAuth private key")
+
     $validProd = Join-Path $tempDir "prod.env"
     New-SelfTestEnvFile -FilePath $validProd -Overrides @{
         APP_ENV = "prod"
+        CORS_ALLOWED_ORIGINS = "https://app.vertoad.internal,https://docs.vertoad.internal"
         WITHDRAWAL_PROOF_S3_ENDPOINT = "https://proof-storage-prod.vertoad.invalid"
         WITHDRAWAL_PROOF_S3_BUCKET = "vertoad-prod-withdrawal-proofs"
         WITHDRAWAL_PROOF_S3_PATH_STYLE_ENDPOINT = "false"
@@ -851,14 +1186,119 @@ function Invoke-SelfTest {
         -EnvironmentName "prod" `
         -FilePath $validProd
 
-    foreach ($proofKey in Get-HostedOnlyRequiredEnvKeys) {
-        $missingProofSetting = Join-Path $tempDir "missing-$($proofKey.ToLowerInvariant().Replace('_', '-')).env"
-        New-SelfTestEnvFile -FilePath $missingProofSetting -Overrides @{} -RemoveKeys @($proofKey)
+    $validInstallerBootstrap = Join-Path $tempDir "installer-bootstrap.env"
+    @(
+        "APP_ENV=staging",
+        "INSTALL_TOKEN=VertoAD-Installer-2026-Strong-9xQ7mK2p",
+        "OAUTH_PRIVATE_KEY_PASSPHRASE=legacy-bootstrap-value-removed-by-installer"
+    ) | Set-Content -LiteralPath $validInstallerBootstrap -Encoding UTF8
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $validInstallerBootstrap `
+        -InstallerBootstrap) -ne 0) {
+        throw "Self-test expected a strong installer bootstrap env to pass"
+    }
+
+    $weakInstallerBootstrap = Join-Path $tempDir "installer-bootstrap-weak.env"
+    @(
+        "APP_ENV=staging",
+        "INSTALL_TOKEN=short-token"
+    ) | Set-Content -LiteralPath $weakInstallerBootstrap -Encoding UTF8
+    $weakInstallerIssues = New-Object System.Collections.Generic.List[string]
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $weakInstallerBootstrap `
+        -InstallerBootstrap `
+        -IssueSink $weakInstallerIssues `
+        -Quiet) -eq 0 -or
+        "INSTALL_TOKEN must contain at least 32 characters and 12 distinct characters for installer bootstrap" -notin $weakInstallerIssues) {
+        throw "Self-test expected a weak installer token to fail"
+    }
+
+    $missingInstallerBootstrap = Join-Path $tempDir "installer-bootstrap-missing.env"
+    "APP_ENV=staging" | Set-Content -LiteralPath $missingInstallerBootstrap -Encoding UTF8
+    $missingInstallerIssues = New-Object System.Collections.Generic.List[string]
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $missingInstallerBootstrap `
+        -InstallerBootstrap `
+        -IssueSink $missingInstallerIssues `
+        -Quiet) -eq 0 -or "missing INSTALL_TOKEN" -notin $missingInstallerIssues) {
+        throw "Self-test expected a missing installer token to fail"
+    }
+
+    $emptyInstallerBootstrap = Join-Path $tempDir "installer-bootstrap-empty.env"
+    @(
+        "APP_ENV=staging",
+        'INSTALL_TOKEN=""'
+    ) | Set-Content -LiteralPath $emptyInstallerBootstrap -Encoding UTF8
+    $emptyInstallerIssues = New-Object System.Collections.Generic.List[string]
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $emptyInstallerBootstrap `
+        -InstallerBootstrap `
+        -IssueSink $emptyInstallerIssues `
+        -Quiet) -eq 0 -or
+        "INSTALL_TOKEN must contain at least 32 characters and 12 distinct characters for installer bootstrap" -notin $emptyInstallerIssues) {
+        throw "Self-test expected a cleared installer token to fail bootstrap validation"
+    }
+
+    $lowDiversityInstallerBootstrap = Join-Path $tempDir "installer-bootstrap-low-diversity.env"
+    @(
+        "APP_ENV=staging",
+        "INSTALL_TOKEN=aaaabbbbccccddddeeeeffffgggghhhh"
+    ) | Set-Content -LiteralPath $lowDiversityInstallerBootstrap -Encoding UTF8
+    $lowDiversityInstallerIssues = New-Object System.Collections.Generic.List[string]
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $lowDiversityInstallerBootstrap `
+        -InstallerBootstrap `
+        -IssueSink $lowDiversityInstallerIssues `
+        -Quiet) -eq 0 -or
+        "INSTALL_TOKEN must contain at least 32 characters and 12 distinct characters for installer bootstrap" -notin $lowDiversityInstallerIssues) {
+        throw "Self-test expected a low-diversity installer token to fail"
+    }
+
+    $placeholderInstallerBootstrap = Join-Path $tempDir "installer-bootstrap-placeholder.env"
+    @(
+        "APP_ENV=staging",
+        "INSTALL_TOKEN=replace-with-a-strong-random-installer-token-2026"
+    ) | Set-Content -LiteralPath $placeholderInstallerBootstrap -Encoding UTF8
+    $placeholderInstallerIssues = New-Object System.Collections.Generic.List[string]
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $placeholderInstallerBootstrap `
+        -InstallerBootstrap `
+        -IssueSink $placeholderInstallerIssues `
+        -Quiet) -eq 0 -or
+        "INSTALL_TOKEN must contain at least 32 characters and 12 distinct characters for installer bootstrap" -notin $placeholderInstallerIssues) {
+        throw "Self-test expected a placeholder installer token to fail"
+    }
+
+    $wrongEnvironmentInstallerBootstrap = Join-Path $tempDir "installer-bootstrap-wrong-environment.env"
+    @(
+        "APP_ENV=prod",
+        "INSTALL_TOKEN=VertoAD-Installer-2026-Strong-9xQ7mK2p"
+    ) | Set-Content -LiteralPath $wrongEnvironmentInstallerBootstrap -Encoding UTF8
+    $wrongEnvironmentInstallerIssues = New-Object System.Collections.Generic.List[string]
+    if ((Invoke-DeploymentEnvValidation `
+        -EnvironmentName "staging" `
+        -FilePath $wrongEnvironmentInstallerBootstrap `
+        -InstallerBootstrap `
+        -IssueSink $wrongEnvironmentInstallerIssues `
+        -Quiet) -eq 0 -or
+        "APP_ENV is 'prod', expected 'staging'" -notin $wrongEnvironmentInstallerIssues) {
+        throw "Self-test expected a mismatched installer APP_ENV to fail"
+    }
+
+    foreach ($hostedKey in Get-HostedOnlyRequiredEnvKeys) {
+        $missingHostedSetting = Join-Path $tempDir "missing-$($hostedKey.ToLowerInvariant().Replace('_', '-')).env"
+        New-SelfTestEnvFile -FilePath $missingHostedSetting -Overrides @{} -RemoveKeys @($hostedKey)
         Assert-SelfTestFailure `
-            -Name "missing $proofKey" `
+            -Name "missing $hostedKey" `
             -EnvironmentName "staging" `
-            -FilePath $missingProofSetting `
-            -ExpectedIssues @("missing $proofKey")
+            -FilePath $missingHostedSetting `
+            -ExpectedIssues @("missing $hostedKey")
     }
 
     $placeholderProofValues = [ordered]@{
@@ -945,7 +1385,17 @@ function Invoke-SelfTest {
         -Name "invalid withdrawal proof SSE" `
         -EnvironmentName "staging" `
         -FilePath $invalidProofSse `
-        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION must be AES256 or aws:kms")
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION must be AES256, aws:kms, or R2-AES256")
+
+    $invalidProofR2Endpoint = Join-Path $tempDir "invalid-proof-r2-endpoint.env"
+    New-SelfTestEnvFile -FilePath $invalidProofR2Endpoint -Overrides @{
+        WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION = "R2-AES256"
+    }
+    Assert-SelfTestFailure `
+        -Name "R2 withdrawal proof encryption on a non-R2 endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $invalidProofR2Endpoint `
+        -ExpectedIssues @("WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION R2-AES256 requires a Cloudflare R2 account endpoint")
 
     $nonIntegerProofMaxBytes = Join-Path $tempDir "non-integer-proof-max-bytes.env"
     New-SelfTestEnvFile -FilePath $nonIntegerProofMaxBytes -Overrides @{
@@ -1075,6 +1525,30 @@ function Invoke-SelfTest {
         throw "Self-test expected insecure BACKUP_S3_ENDPOINT to fail"
     }
 
+    $invalidBackupR2Endpoint = Join-Path $tempDir "invalid-backup-r2-endpoint.env"
+    New-SelfTestEnvFile -FilePath $invalidBackupR2Endpoint -Overrides @{
+        BACKUP_S3_SERVER_SIDE_ENCRYPTION = "R2-AES256"
+    }
+    Assert-SelfTestFailure `
+        -Name "R2 backup encryption on a non-R2 endpoint" `
+        -EnvironmentName "staging" `
+        -FilePath $invalidBackupR2Endpoint `
+        -ExpectedIssues @("BACKUP_S3_SERVER_SIDE_ENCRYPTION R2-AES256 requires a Cloudflare R2 account endpoint")
+
+    $validR2ManagedEncryption = Join-Path $tempDir "valid-r2-managed-encryption.env"
+    New-SelfTestEnvFile -FilePath $validR2ManagedEncryption -Overrides @{
+        S3_ENDPOINT = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+        ASSET_S3_SERVER_SIDE_ENCRYPTION = "R2-AES256"
+        WITHDRAWAL_PROOF_S3_ENDPOINT = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+        WITHDRAWAL_PROOF_S3_SERVER_SIDE_ENCRYPTION = "R2-AES256"
+        BACKUP_S3_ENDPOINT = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+        BACKUP_S3_SERVER_SIDE_ENCRYPTION = "R2-AES256"
+    }
+    Assert-SelfTestPass `
+        -Name "Cloudflare R2 provider-managed AES-256" `
+        -EnvironmentName "staging" `
+        -FilePath $validR2ManagedEncryption
+
     $shortRedisPasswordStaging = Join-Path $tempDir "short-redis-password-staging.env"
     New-SelfTestEnvFile -FilePath $shortRedisPasswordStaging -Overrides @{
         REDIS_PASSWORD = "short-redis-password"
@@ -1162,4 +1636,7 @@ if ([string]::IsNullOrWhiteSpace($Path)) {
     throw "Path is required."
 }
 
-exit (Invoke-DeploymentEnvValidation -EnvironmentName $Env -FilePath $Path)
+exit (Invoke-DeploymentEnvValidation `
+    -EnvironmentName $Env `
+    -FilePath $Path `
+    -InstallerBootstrap:$InstallerBootstrap)

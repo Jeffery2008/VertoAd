@@ -1,0 +1,38 @@
+services:
+  backend:
+    image: ${IMAGE_REF:?IMAGE_REF is required}
+    restart: unless-stopped
+    network_mode: host
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    group_add:
+      - "33"
+    environment:
+      APP_ENV: staging
+      VERTOAD_ENV_FILE: /run/secrets/vertoad.env
+      VERTOAD_HTTP_PORT: "18080"
+    volumes:
+      - type: bind
+        source: ${VERTOAD_ENV_DIR:?VERTOAD_ENV_DIR is required}
+        target: /run/secrets
+        read_only: true
+      - type: bind
+        source: ${VERTOAD_STORAGE_PATH:?VERTOAD_STORAGE_PATH is required}
+        target: /var/www/html/storage
+        read_only: false
+    tmpfs:
+      - /run/apache2:rw,noexec,nosuid,nodev,size=16m
+      - /var/lock/apache2:rw,noexec,nosuid,nodev,size=1m
+      - /var/log/apache2:rw,noexec,nosuid,nodev,size=32m
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    pids_limit: 256
+    mem_limit: 1024m
+    stop_grace_period: 30s

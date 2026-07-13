@@ -21,6 +21,9 @@ services:
       - FLUSHALL
       - ""
       - --rename-command
+      - FLUSHDB
+      - ""
+      - --rename-command
       - CONFIG
       - ""
     ports:

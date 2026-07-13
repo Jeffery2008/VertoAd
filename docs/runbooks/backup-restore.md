@@ -38,7 +38,9 @@ back to its source storage with its manifest `content_type`.
   other S3-compatible target over plaintext HTTP is not acceptable because the
   target contains a full database dump and private financial evidence.
 - Backup-target writes must use server-side encryption. The configured default is
-  `AES256`; verify the actual provider metadata during every staging drill.
+  `AES256`; Cloudflare R2 targets may explicitly use `R2-AES256`, which verifies
+  the HTTPS account endpoint and R2's managed AES-256 at-rest evidence. Verify
+  the actual provider evidence during every staging drill.
 - Keep `BACKUP_RESTORE_ALLOWED_ENVIRONMENTS=staging` in both staging and
   production configuration. The API and executor both reject production restore.
 - Run restore only during a staging maintenance window after stopping traffic and
@@ -188,7 +190,8 @@ Invoke-RestMethod -Method Get -Headers $cronHeaders `
    `manifest_sha256`. Verify exact bytes and SHA-256 for MySQL, configuration,
    and every manifest object.
 6. Confirm the backup provider reports the configured server-side encryption for
-   the dump, configuration, manifest, and all critical objects.
+   the dump, configuration, manifest, and all critical objects, or retain the R2
+   managed AES-256 readiness evidence for an R2 target.
 7. Monitor `/api/v1/operations/summary`; the durable backup job, not static
    configuration, drives `backup_status`.
 
@@ -243,7 +246,8 @@ Attach the following evidence to the drill record:
 - API detail responses showing both jobs completed and the Operations summary;
 - the manifest v2 object, its independently calculated SHA-256, and its comparison
   with the trusted database value;
-- provider metadata showing server-side encryption for every backup-target object;
+- provider metadata showing server-side encryption for every AWS/MinIO
+  backup-target object, or the R2 managed AES-256 readiness evidence;
 - the `vertoad-restore-evidence-v1` object and field reconciliation;
 - per-source restored object counts plus sampled MIME, byte-count, and SHA-256
   comparisons for `assets`, `withdrawal_proofs`, and `archive`;
@@ -253,6 +257,6 @@ Attach the following evidence to the drill record:
 
 Repository tests that use in-memory storage prove the executor's multi-source
 transfer, validation, tamper rejection, and evidence-writing behavior. They do not
-prove connectivity, permissions, TLS, SSE metadata, or behavior of a hosted MinIO
-or other S3-compatible service. Do not record a hosted-provider rehearsal as
+prove connectivity, permissions, TLS, provider encryption evidence, or behavior
+of a hosted MinIO, R2, or other S3-compatible service. Do not record a hosted-provider rehearsal as
 completed until the staging run above has produced and retained this evidence.
